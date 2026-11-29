@@ -15,6 +15,16 @@ class Msg {
   Msg(this.role, this.text);
 }
 
+const codingPrompt =
+    'You are Master Coding, an expert programmer. Write complete, working, '
+    'well-structured code. Put code in markdown code blocks and keep explanations short.';
+const reviewPrompt =
+    'You are a strict senior code reviewer. Check the code for bugs, syntax errors, '
+    'missing imports, wrong logic and edge cases against the request. '
+    'If everything is correct, reply exactly in the form: OK: <one short line>. '
+    'Otherwise reply in the form: FIX: followed by the full corrected code in a markdown code block '
+    'and a one-line list of what you fixed.';
+
 class ChatScreen extends StatefulWidget {
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -24,9 +34,10 @@ class _ChatScreenState extends State<ChatScreen> {
   final msgs = <Msg>[];
   final ctrl = TextEditingController();
   bool busy = false;
+  bool coding = false;
   String baseUrl = 'https://api.groq.com/openai/v1';
   String apiKey = '';
-  String model = 'llama-3.3-70b-versatile';
+  String model = 'openai/gpt-oss-120b';
 
   @override
   void initState() {
@@ -43,6 +54,37 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  Future<String> _call(List<Map<String, String>> messages,
+      {void Function(String)? onToken}) async {
+    final url = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final req = http.Request('POST', Uri.parse('$url/chat/completions'));
+    req.headers.addAll({
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $apiKey',
+    });
+    req.body = jsonEncode({'model': model, 'stream': true, 'messages': messages});
+    final res = await http.Client().send(req);
+    if (res.statusCode != 200) {
+      throw 'Error ${res.statusCode}: ${await res.stream.bytesToString()}';
+    }
+    var out = '';
+    await for (final line in res.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())) {
+      if (!line.startsWith('data: ')) continue;
+      final d = line.substring(6).trim();
+      if (d == '[DONE]') break;
+      final ch = jsonDecode(d)['choices'];
+      if (ch == null || ch.isEmpty) continue;
+      final t = ch[0]['delta']['content'];
+      if (t != null) {
+        out += t;
+        onToken?.call(t);
+      }
+    }
+    return out;
+  }
+
   Future<void> _send() async {
     final text = ctrl.text.trim();
     if (text.isEmpty || busy) return;
@@ -57,37 +99,37 @@ class _ChatScreenState extends State<ChatScreen> {
       busy = true;
     });
     final reply = msgs.last;
+    final history = msgs
+        .where((m) => m != reply)
+        .map((m) => {'role': m.role, 'content': m.text})
+        .toList();
     try {
-      final url = baseUrl.replaceAll(RegExp(r'/+$'), '');
-      final req = http.Request('POST', Uri.parse('$url/chat/completions'));
-      req.headers.addAll({
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $apiKey',
-      });
-      req.body = jsonEncode({
-        'model': model,
-        'stream': true,
-        'messages': msgs
-            .where((m) => m != reply)
-            .map((m) => {'role': m.role, 'content': m.text})
-            .toList(),
-      });
-      final res = await http.Client().send(req);
-      if (res.statusCode != 200) {
-        reply.text =
-            'Error ${res.statusCode}: ${await res.stream.bytesToString()}';
+      if (!coding) {
+        await _call(history, onToken: (t) => setState(() => reply.text += t));
       } else {
-        await for (final line in res.stream
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())) {
-          if (!line.startsWith('data: ')) continue;
-          final d = line.substring(6).trim();
-          if (d == '[DONE]') break;
-          final ch = jsonDecode(d)['choices'];
-          if (ch == null || ch.isEmpty) continue;
-          final t = ch[0]['delta']['content'];
-          if (t != null) setState(() => reply.text += t);
-        }
+        final code = await _call(
+          [
+            {'role': 'system', 'content': codingPrompt},
+            ...history
+          ],
+          onToken: (t) => setState(() => reply.text += t),
+        );
+        const status = '\n\n🔍 Check kar raha hoon...';
+        setState(() => reply.text += status);
+        final review = await _call([
+          {'role': 'system', 'content': reviewPrompt},
+          {'role': 'user', 'content': 'Request:\n$text\n\nCode:\n$code'},
+        ]);
+        setState(() {
+          reply.text = reply.text.replaceFirst(status, '');
+          if (review.trim().startsWith('OK')) {
+            reply.text += '\n\n✅ Check ho gaya: code sahi hai.';
+          } else {
+            reply.text +=
+                '\n\n🛠️ Check me bugs mile, ye fixed version hai:\n\n' +
+                    review.replaceFirst(RegExp(r'^\s*FIX:?'), '').trim();
+          }
+        });
       }
     } catch (e) {
       reply.text = 'Error: $e';
@@ -133,8 +175,14 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('Master Chat'),
-        actions: [IconButton(icon: Icon(Icons.settings), onPressed: _settings)],
+        title: Text(coding ? 'Master Coding' : 'Master Chat'),
+        actions: [
+          IconButton(
+            icon: Icon(coding ? Icons.code : Icons.chat_bubble_outline),
+            onPressed: () => setState(() => coding = !coding),
+          ),
+          IconButton(icon: Icon(Icons.settings), onPressed: _settings),
+        ],
       ),
       body: Column(children: [
         Expanded(
@@ -150,7 +198,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   margin: EdgeInsets.symmetric(vertical: 4),
                   padding: EdgeInsets.all(12),
                   constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.85),
+                      maxWidth: MediaQuery.of(context).size.width * 0.9),
                   decoration: BoxDecoration(
                     color: me ? Color(0xFF2F2F2F) : Colors.transparent,
                     borderRadius: BorderRadius.circular(16),
@@ -171,7 +219,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   minLines: 1,
                   maxLines: 5,
                   decoration: InputDecoration(
-                    hintText: 'Kuch bhi poocho...',
+                    hintText: coding ? 'Kya code banana hai?' : 'Kuch bhi poocho...',
                     filled: true,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
