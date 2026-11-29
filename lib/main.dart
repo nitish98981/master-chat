@@ -292,6 +292,10 @@ class CodeBlock extends StatelessWidget {
             TextButton(
                 onPressed: () => _save(context, lang, code),
                 child: Text('Save file')),
+            TextButton(
+                onPressed: () => _push(context, lang, code),
+                onLongPress: () => _githubSettings(context),
+                child: Text('Push')),
           ]),
         ),
         SingleChildScrollView(
@@ -329,5 +333,87 @@ Future<void> _save(BuildContext context, String lang, String code) async {
     _toast(context, 'Saved: ${f.path}');
   } catch (e) {
     _toast(context, 'Save error: $e');
+  }
+}
+
+String _fileName(String lang, String code) {
+  const ext = {
+    'python': 'py', 'py': 'py', 'dart': 'dart', 'javascript': 'js',
+    'js': 'js', 'typescript': 'ts', 'html': 'html', 'css': 'css',
+    'bash': 'sh', 'sh': 'sh', 'java': 'java', 'cpp': 'cpp', 'c': 'c',
+    'json': 'json', 'kotlin': 'kt',
+  };
+  final first = code.split('\n').first;
+  final m = RegExp(r'^\s*(?:#|//)\s*([\w\-]+\.\w+)\s*$').firstMatch(first);
+  return m?.group(1) ??
+      'master_${DateTime.now().millisecondsSinceEpoch}.${ext[lang] ?? 'txt'}';
+}
+
+Future<void> _githubSettings(BuildContext context) async {
+  final p = await SharedPreferences.getInstance();
+  final t = TextEditingController(text: p.getString('ghToken') ?? '');
+  final r = TextEditingController(
+      text: p.getString('ghRepo') ?? 'nitish98981/master-chat');
+  final f = TextEditingController(text: p.getString('ghFolder') ?? 'generated');
+  await showDialog(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: Text('GitHub Push'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: t, obscureText: true, decoration: InputDecoration(labelText: 'GitHub token')),
+        TextField(controller: r, decoration: InputDecoration(labelText: 'Repo (user/repo)')),
+        TextField(controller: f, decoration: InputDecoration(labelText: 'Folder')),
+      ]),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await p.setString('ghToken', t.text.trim());
+            await p.setString('ghRepo', r.text.trim());
+            await p.setString('ghFolder', f.text.trim());
+            Navigator.pop(context);
+          },
+          child: Text('Save'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _push(BuildContext context, String lang, String code) async {
+  final p = await SharedPreferences.getInstance();
+  final token = p.getString('ghToken') ?? '';
+  if (token.isEmpty) {
+    await _githubSettings(context);
+    return;
+  }
+  final repo = p.getString('ghRepo') ?? 'nitish98981/master-chat';
+  final folder = (p.getString('ghFolder') ?? 'generated')
+      .replaceAll(RegExp(r'^/+|/+$'), '');
+  final name = _fileName(lang, code);
+  final path = folder.isEmpty ? name : '$folder/$name';
+  final url = Uri.parse('https://api.github.com/repos/$repo/contents/$path');
+  final headers = {
+    'Authorization': 'Bearer $token',
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+  try {
+    final get = await http.get(url, headers: headers);
+    String? sha;
+    if (get.statusCode == 200) sha = jsonDecode(get.body)['sha'];
+    final res = await http.put(url,
+        headers: headers,
+        body: jsonEncode({
+          'message': 'Add $name from Master Chat',
+          'content': base64Encode(utf8.encode(code)),
+          if (sha != null) 'sha': sha,
+        }));
+    if (res.statusCode == 200 || res.statusCode == 201) {
+      _toast(context, 'Pushed: $repo/$path');
+    } else {
+      _toast(context, 'Push error ${res.statusCode}: ${res.body}');
+    }
+  } catch (e) {
+    _toast(context, 'Push error: $e');
   }
 }
