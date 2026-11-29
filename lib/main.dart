@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -203,7 +206,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     color: me ? Color(0xFF2F2F2F) : Colors.transparent,
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: SelectableText(m.text.isEmpty ? '...' : m.text),
+                  child: MsgView(m.text.isEmpty ? '...' : m.text),
                 ),
               );
             },
@@ -233,5 +236,98 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ]),
     );
+  }
+}
+
+class MsgView extends StatelessWidget {
+  final String text;
+  MsgView(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = text.split('```');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < parts.length; i++)
+          if (i % 2 == 0)
+            (parts[i].trim().isEmpty
+                ? SizedBox.shrink()
+                : Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4),
+                    child: SelectableText(parts[i].trim())))
+          else
+            CodeBlock(parts[i]),
+      ],
+    );
+  }
+}
+
+class CodeBlock extends StatelessWidget {
+  final String raw;
+  CodeBlock(this.raw);
+
+  @override
+  Widget build(BuildContext context) {
+    final nl = raw.indexOf('\n');
+    final lang = nl == -1 ? '' : raw.substring(0, nl).trim().toLowerCase();
+    final code = nl == -1 ? raw : raw.substring(nl + 1).trimRight();
+    return Container(
+      margin: EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+          color: Color(0xFF0D0D0D), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: EdgeInsets.only(left: 12),
+          child: Row(children: [
+            Text(lang.isEmpty ? 'code' : lang,
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+            Spacer(),
+            TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: code));
+                  _toast(context, 'Copy ho gaya');
+                },
+                child: Text('Copy')),
+            TextButton(
+                onPressed: () => _save(context, lang, code),
+                child: Text('Save file')),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: SelectableText(code,
+              style: TextStyle(fontFamily: 'monospace', fontSize: 13)),
+        ),
+      ]),
+    );
+  }
+}
+
+void _toast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: Duration(seconds: 6)));
+}
+
+Future<void> _save(BuildContext context, String lang, String code) async {
+  const ext = {
+    'python': 'py', 'py': 'py', 'dart': 'dart', 'javascript': 'js',
+    'js': 'js', 'typescript': 'ts', 'html': 'html', 'css': 'css',
+    'bash': 'sh', 'sh': 'sh', 'java': 'java', 'cpp': 'cpp', 'c': 'c',
+    'json': 'json', 'kotlin': 'kt',
+  };
+  final first = code.split('\n').first;
+  final m = RegExp(r'^\s*(?:#|//)\s*([\w\-]+\.\w+)\s*$').firstMatch(first);
+  final name = m?.group(1) ??
+      'master_${DateTime.now().millisecondsSinceEpoch}.${ext[lang] ?? 'txt'}';
+  try {
+    final dir = await getExternalStorageDirectory() ??
+        await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}/$name');
+    await f.writeAsString(code);
+    _toast(context, 'Saved: ${f.path}');
+  } catch (e) {
+    _toast(context, 'Save error: $e');
   }
 }
