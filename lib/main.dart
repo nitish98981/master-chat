@@ -24,7 +24,10 @@ const codingPrompt =
     'When the user asks for a project, a runnable program or several files, put EACH file in its own code block, '
     'and write a line starting with FILE: then the relative path (for example FILE: src/main.py) '
     'immediately before each block, with no other text between that line and the block. '
-    'Use only relative paths and include every needed file (README, requirements, etc).';
+    'Use only relative paths and include every needed file (README, requirements, etc). '
+    'If the program can be run to test it, finish your reply with a last line RUN: followed by the command '
+    '(python or node only), for example RUN: python main.py. Choose a command that finishes by itself '
+    'and never waits for keyboard input.';
 const reviewPrompt =
     'You are a strict senior code reviewer. Check the code for bugs, syntax errors, '
     'missing imports, wrong logic and edge cases against the request. '
@@ -180,6 +183,33 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => busy = false);
     _down();
     _saveHistory();
+    if (coding && mounted && !reply.text.startsWith('Error:')) {
+      await _agentRun(reply);
+    }
+  }
+
+  Future<void> _agentRun(Msg reply) async {
+    final files = _parseFiles(reply.text);
+    if (files.isEmpty) return;
+    final ms = RegExp(r'RUN:\s*`?([^\n`]+)`?').allMatches(reply.text).toList();
+    final cmd = ms.isEmpty ? null : ms.last.group(1)!.trim();
+    final res = await _runAgent(context, files, cmd);
+    if (res == null) return;
+    final nf = Map<String, String>.from(res['files']);
+    final changed = nf.entries.any((e) => files[e.key] != e.value);
+    setState(() {
+      if (changed) {
+        reply.text += '\n\n🔧 Run ke baad final files:\n\n' +
+            nf.entries
+                .map((e) => 'FILE: ${e.key}\n```\n${e.value}```')
+                .join('\n\n');
+      }
+      reply.text += res['success'] == true
+          ? '\n\n▶️ Run ho gaya, sab theek chala.'
+          : '\n\n⚠️ Run me dikkat rahi.';
+    });
+    _saveHistory();
+    _down();
   }
 
   void _clear() {
@@ -862,9 +892,64 @@ class _RunDialogState extends State<RunDialog> {
               onPressed: () => _pushProject(context, files),
               child: Text('Push')),
         TextButton(
-            onPressed: running ? null : () => Navigator.pop(context),
+            onPressed: running
+                ? null
+                : () => Navigator.pop(context, {'success': success, 'files': files}),
             child: Text('Close')),
       ],
     );
   }
+}
+
+Future<Map<String, dynamic>?> _runAgent(
+    BuildContext context, Map<String, String> files, String? command) async {
+  final p = await SharedPreferences.getInstance();
+  var guess = command ?? 'python main.py';
+  if (command == null && !files.containsKey('main.py')) {
+    final py = files.keys.where((k) => k.endsWith('.py'));
+    final js = files.keys.where((k) => k.endsWith('.js'));
+    if (py.isNotEmpty) {
+      guess = 'python ${py.first}';
+    } else if (js.isNotEmpty) {
+      guess = 'node ${js.first}';
+    }
+  }
+  final cmd = TextEditingController(text: guess);
+  final tok = TextEditingController(text: p.getString('runToken') ?? '');
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('AI ne code likha. Chalayein?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Files: ${files.keys.join(', ')}\nYe tumhare Termux me chalega.',
+                style: TextStyle(fontSize: 13)),
+            TextField(
+                controller: cmd,
+                decoration: InputDecoration(labelText: 'Command')),
+            TextField(
+                controller: tok,
+                obscureText: true,
+                decoration: InputDecoration(labelText: 'Runner token')),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true), child: Text('Run')),
+      ],
+    ),
+  );
+  if (ok != true) return null;
+  await p.setString('runToken', tok.text.trim());
+  return showDialog<Map<String, dynamic>>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => RunDialog(files, cmd.text.trim(), tok.text.trim()),
+  );
 }
