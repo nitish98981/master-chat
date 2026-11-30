@@ -54,6 +54,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final sc = ScrollController();
   bool busy = false;
   bool coding = false;
+  bool web = false;
   String baseUrl = 'https://api.groq.com/openai/v1';
   String apiKey = '';
   String model = 'openai/gpt-oss-120b';
@@ -150,7 +151,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
     try {
       if (!coding) {
-        await _call(history, onToken: onTok);
+        if (!web) {
+          await _call(history, onToken: onTok);
+        } else {
+          await _askWithSearch(history, reply, onTok);
+        }
       } else {
         final code = await _call(
           [
@@ -186,6 +191,54 @@ class _ChatScreenState extends State<ChatScreen> {
     if (coding && mounted && !reply.text.startsWith('Error:')) {
       await _agentRun(reply);
     }
+  }
+
+  Future<void> _askWithSearch(List<Map<String, String>> history, Msg reply,
+      void Function(String) onTok) async {
+    const sys =
+        'You can use web search. If the question needs current or factual information '
+        'you do not reliably know, reply with ONLY one line: SEARCH: <short search query>. '
+        'Otherwise answer normally.';
+    var buf = '';
+    var shown = false;
+    final first = await _call([
+      {'role': 'system', 'content': sys},
+      ...history
+    ], onToken: (t) {
+      buf += t;
+      if (shown) {
+        onTok(t);
+      } else if (buf.trimLeft().length >= 7) {
+        if (!buf.trimLeft().startsWith('SEARCH:')) {
+          shown = true;
+          onTok(buf);
+        }
+      }
+    });
+    if (!first.trimLeft().startsWith('SEARCH:')) {
+      if (!shown) setState(() => reply.text = first);
+      return;
+    }
+    final m = RegExp(r'SEARCH:\s*(.+)').firstMatch(first);
+    final q = (m?.group(1) ?? '').trim();
+    setState(() => reply.text = '🔍 Search: $q\n\n');
+    _down();
+    var results = '';
+    try {
+      results = await _tavily(q);
+    } catch (e) {
+      setState(() => reply.text += '⚠️ Search nahi hua: $e\n\n');
+      results = 'Search failed.';
+    }
+    await _call([
+      {
+        'role': 'system',
+        'content':
+            'Answer the user using these web search results. Mention source names or URLs briefly. '
+                'If the results do not help, say so.\n\n$results'
+      },
+      ...history
+    ], onToken: onTok);
   }
 
   Future<void> _agentRun(Msg reply) async {
@@ -304,6 +357,25 @@ class _ChatScreenState extends State<ChatScreen> {
           IconButton(
             icon: Icon(coding ? Icons.code : Icons.chat_bubble_outline),
             onPressed: () => setState(() => coding = !coding),
+          ),
+          GestureDetector(
+            onLongPress: () => _tavilyKeyDialog(context),
+            child: IconButton(
+              icon: Icon(Icons.travel_explore,
+                  color: web ? Colors.lightBlueAccent : null),
+              onPressed: () async {
+                var k = (await SharedPreferences.getInstance())
+                        .getString('tavilyKey') ??
+                    '';
+                if (k.isEmpty) {
+                  await _tavilyKeyDialog(context);
+                  k = (await SharedPreferences.getInstance())
+                          .getString('tavilyKey') ??
+                      '';
+                }
+                if (k.isNotEmpty) setState(() => web = !web);
+              },
+            ),
           ),
           IconButton(icon: Icon(Icons.delete_outline), onPressed: _clear),
           IconButton(icon: Icon(Icons.settings), onPressed: _settings),
@@ -874,10 +946,9 @@ class _RunDialogState extends State<RunDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(running ? 'Chal raha hai...' : success ? 'Ho gaya ✅' : 'Run & auto-fix'),
-      content: SizedBox(
-        width: double.maxFinite,
-        height: 320,
+      title: Text(running ? 'Chal raha hai... ⏳' : success ? 'Ho gaya ✅' : 'Run & auto-fix'),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: 320, minWidth: double.maxFinite),
         child: SingleChildScrollView(
           child: SelectableText(log,
               style: TextStyle(fontFamily: 'monospace', fontSize: 12)),
@@ -951,5 +1022,60 @@ Future<Map<String, dynamic>?> _runAgent(
     context: context,
     barrierDismissible: false,
     builder: (_) => RunDialog(files, cmd.text.trim(), tok.text.trim()),
+  );
+}
+
+Future<String> _tavily(String q) async {
+  final p = await SharedPreferences.getInstance();
+  final key = p.getString('tavilyKey') ?? '';
+  final res = await http.post(
+    Uri.parse('https://api.tavily.com/search'),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $key',
+    },
+    body: jsonEncode({'query': q, 'max_results': 5, 'include_answer': true}),
+  );
+  if (res.statusCode != 200) {
+    throw 'Tavily ${res.statusCode}: ${utf8.decode(res.bodyBytes)}';
+  }
+  final j = jsonDecode(utf8.decode(res.bodyBytes));
+  final b = StringBuffer();
+  if (j['answer'] != null) b.writeln('Summary: ${j['answer']}\n');
+  for (final r in (j['results'] as List)) {
+    b.writeln('- ${r['title']} (${r['url']})\n  ${r['content']}');
+  }
+  return b.toString();
+}
+
+Future<void> _tavilyKeyDialog(BuildContext context) async {
+  final p = await SharedPreferences.getInstance();
+  final c = TextEditingController(text: p.getString('tavilyKey') ?? '');
+  await showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Tavily API key'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('app.tavily.com se free key lo (card nahi chahiye).',
+              style: TextStyle(fontSize: 13)),
+          TextField(
+              controller: c,
+              obscureText: true,
+              decoration: InputDecoration(labelText: 'API key (tvly-...)')),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await p.setString('tavilyKey', c.text.trim());
+            Navigator.pop(ctx);
+          },
+          child: Text('Save'),
+        ),
+      ],
+    ),
   );
 }
