@@ -20,13 +20,18 @@ class Msg {
 
 const codingPrompt =
     'You are Master Coding, an expert programmer. Write complete, working, '
-    'well-structured code. Put code in markdown code blocks and keep explanations short.';
+    'well-structured code. Put code in markdown code blocks and keep explanations short. '
+    'When the user asks for a project or several files, put EACH file in its own code block, '
+    'and write a line starting with FILE: then the relative path (for example FILE: src/main.py) '
+    'immediately before each block, with no other text between that line and the block. '
+    'Use only relative paths and include every needed file (README, requirements, etc).';
 const reviewPrompt =
     'You are a strict senior code reviewer. Check the code for bugs, syntax errors, '
     'missing imports, wrong logic and edge cases against the request. '
     'If everything is correct, reply exactly in the form: OK: <one short line>. '
     'Otherwise reply in the form: FIX: followed by the full corrected code in a markdown code block '
-    'and a one-line list of what you fixed.';
+    'and a one-line list of what you fixed. '
+    'If the code uses FILE: lines before code blocks, keep a FILE: line before every corrected file.';
 
 const Map<String, List<String>> providers = {
   'Groq': ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b'],
@@ -294,7 +299,13 @@ class _ChatScreenState extends State<ChatScreen> {
                     color: me ? Color(0xFF2F2F2F) : Colors.transparent,
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: MsgView(m.text.isEmpty ? '...' : m.text),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      MsgView(m.text.isEmpty ? '...' : m.text),
+                      if (!me && !busy) ProjectBar(m.text),
+                    ],
+                  ),
                 ),
               );
             },
@@ -535,4 +546,123 @@ Future<void> _push(BuildContext context, String lang, String code) async {
   } catch (e) {
     _toast(context, 'Push error: $e');
   }
+}
+
+Map<String, String> _parseFiles(String text) {
+  final out = <String, String>{};
+  final re = RegExp(
+      r'FILE:\s*[`*]*([\w\-./]+)[`*]*[ \t]*\n+```[^\n]*\n([\s\S]*?)```');
+  for (final m in re.allMatches(text)) {
+    final path = m.group(1)!.replaceFirst(RegExp(r'^\./'), '');
+    if (path.startsWith('/') || path.contains('..')) continue;
+    out[path] = m.group(2)!.trimRight() + '\n';
+  }
+  return out;
+}
+
+class ProjectBar extends StatelessWidget {
+  final String text;
+  ProjectBar(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final files = _parseFiles(text);
+    if (files.isEmpty) return SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: 8),
+      child: FilledButton.icon(
+        onPressed: () => _pushProject(context, files),
+        icon: Icon(Icons.cloud_upload_outlined),
+        label: Text('Approve & Push ${files.length} files'),
+      ),
+    );
+  }
+}
+
+Future<String?> _ghPut(
+    String repo, String token, String path, String content) async {
+  final url = Uri.parse('https://api.github.com/repos/$repo/contents/$path');
+  final headers = {
+    'Authorization': 'Bearer $token',
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+  String last = '';
+  for (var i = 0; i < 3; i++) {
+    try {
+      final get = await http.get(url, headers: headers);
+      String? sha;
+      if (get.statusCode == 200) sha = jsonDecode(get.body)['sha'];
+      final res = await http.put(url,
+          headers: headers,
+          body: jsonEncode({
+            'message': 'Add $path from Master Chat',
+            'content': base64Encode(utf8.encode(content)),
+            if (sha != null) 'sha': sha,
+          }));
+      if (res.statusCode == 200 || res.statusCode == 201) return null;
+      last = '${res.statusCode} ${res.body}';
+      if (res.statusCode != 409) return last;
+    } catch (e) {
+      last = '$e';
+    }
+    await Future.delayed(Duration(seconds: 1));
+  }
+  return last;
+}
+
+Future<void> _pushProject(
+    BuildContext context, Map<String, String> files) async {
+  final p = await SharedPreferences.getInstance();
+  final token = p.getString('ghToken') ?? '';
+  if (token.isEmpty) {
+    await _githubSettings(context);
+    return;
+  }
+  final repo = p.getString('ghRepo') ?? 'nitish98981/master-chat';
+  final folder = (p.getString('ghFolder') ?? 'generated')
+      .replaceAll(RegExp(r'^/+|/+$'), '');
+  final nameCtrl = TextEditingController(
+      text: 'project-${DateTime.now().millisecondsSinceEpoch ~/ 1000}');
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Project push karein?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(labelText: 'Project folder naam')),
+            SizedBox(height: 12),
+            Text('Files (${files.length}):'),
+            for (final k in files.keys)
+              Text('• $k', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Approve & Push')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  final proj = nameCtrl.text.trim().replaceAll(RegExp(r'[^\w\-.]'), '-');
+  final base = [if (folder.isNotEmpty) folder, proj].join('/');
+  var done = 0;
+  for (final e in files.entries) {
+    final err = await _ghPut(repo, token, '$base/${e.key}', e.value);
+    if (err != null) {
+      _toast(context, 'Error (${e.key}): $err');
+      return;
+    }
+    done++;
+  }
+  _toast(context, 'Pushed $done files: $repo/$base');
 }
