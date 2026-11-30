@@ -2,13 +2,70 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const kBg = Color(0xFF14161B);
+const kSurface = Color(0xFF1B1E25);
+const kSurface2 = Color(0xFF242833);
+const kLine = Color(0xFF2E333F);
+const kText = Color(0xFFEAECF1);
+const kMuted = Color(0xFF9BA2B0);
+const kFaint = Color(0xFF6B7282);
+const kChat = Color(0xFFA899FF);
+const kCode = Color(0xFF63E6B9);
+const kWarn = Color(0xFFFF9B8A);
+
+TextStyle _font(String family, TextStyle base) {
+  try {
+    return GoogleFonts.getFont(family, textStyle: base);
+  } catch (_) {
+    return base;
+  }
+}
+
+TextStyle get _mono => _font('JetBrains Mono',
+    const TextStyle(fontSize: 13, height: 1.5, color: Color(0xFFD9DCE5)));
+
+ThemeData _theme() {
+  final base = ThemeData.dark(useMaterial3: true);
+  var tt = base.textTheme;
+  try {
+    tt = GoogleFonts.getTextTheme('Figtree', base.textTheme);
+  } catch (_) {}
+  return base.copyWith(
+    textTheme: tt.apply(bodyColor: kText, displayColor: kText),
+    scaffoldBackgroundColor: kBg,
+    colorScheme: const ColorScheme.dark(
+      primary: kChat,
+      secondary: kCode,
+      surface: kSurface,
+      onSurface: kText,
+      surfaceContainerHigh: kSurface2,
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kBg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: kSurface2,
+      contentTextStyle: const TextStyle(color: kText, fontSize: 14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: kLine),
+      ),
+    ),
+  );
+}
+
 void main() => runApp(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true),
+      theme: _theme(),
       home: ChatScreen(),
     ));
 
@@ -55,6 +112,8 @@ class _ChatScreenState extends State<ChatScreen> {
   bool busy = false;
   bool coding = false;
   bool web = false;
+  bool _stop = false;
+  bool _stick = true;
   String baseUrl = 'https://api.groq.com/openai/v1';
   String apiKey = '';
   String model = 'openai/gpt-oss-120b';
@@ -87,9 +146,10 @@ class _ChatScreenState extends State<ChatScreen> {
         jsonEncode(msgs.map((m) => {'role': m.role, 'text': m.text}).toList()));
   }
 
-  void _down() {
+  void _down({bool force = false}) {
+    if (force) _stick = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (sc.hasClients) sc.jumpTo(sc.position.maxScrollExtent);
+      if (_stick && sc.hasClients) sc.jumpTo(sc.position.maxScrollExtent);
     });
   }
 
@@ -110,6 +170,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await for (final line in res.stream
         .transform(utf8.decoder)
         .transform(const LineSplitter())) {
+      if (_stop) throw 'STOP';
       if (!line.startsWith('data: ')) continue;
       final d = line.substring(6).trim();
       if (d == '[DONE]') break;
@@ -132,12 +193,13 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     ctrl.clear();
+    _stop = false;
     setState(() {
       msgs.add(Msg('user', text));
       msgs.add(Msg('assistant', ''));
       busy = true;
     });
-    _down();
+    _down(force: true);
     final reply = msgs.last;
     final all = msgs
         .where((m) => m != reply)
@@ -183,12 +245,16 @@ class _ChatScreenState extends State<ChatScreen> {
         });
       }
     } catch (e) {
-      reply.text = 'Error: $e';
+      if ('$e' == 'STOP') {
+        reply.text += reply.text.isEmpty ? '⏹ Roka gaya.' : '\n\n⏹ Roka gaya.';
+      } else {
+        reply.text = 'Error: $e';
+      }
     }
     setState(() => busy = false);
     _down();
     _saveHistory();
-    if (coding && mounted && !reply.text.startsWith('Error:')) {
+    if (coding && mounted && !_stop && !reply.text.startsWith('Error:')) {
       await _agentRun(reply);
     }
   }
@@ -348,109 +414,550 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Color get _ac => coding ? kCode : kChat;
+  bool _focused = false;
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(coding ? 'Master Coding' : 'Master Chat'),
-        actions: [
-          IconButton(
-            icon: Icon(coding ? Icons.code : Icons.chat_bubble_outline),
-            onPressed: () => setState(() => coding = !coding),
-          ),
-          GestureDetector(
-            onLongPress: () => _tavilyKeyDialog(context),
-            child: IconButton(
-              icon: Icon(Icons.travel_explore,
-                  color: web ? Colors.lightBlueAccent : null),
-              onPressed: () async {
-                var k = (await SharedPreferences.getInstance())
-                        .getString('tavilyKey') ??
-                    '';
-                if (k.isEmpty) {
-                  await _tavilyKeyDialog(context);
-                  k = (await SharedPreferences.getInstance())
-                          .getString('tavilyKey') ??
-                      '';
-                }
-                if (k.isNotEmpty) setState(() => web = !web);
-              },
-            ),
-          ),
-          IconButton(icon: Icon(Icons.delete_outline), onPressed: _clear),
-          IconButton(icon: Icon(Icons.settings), onPressed: _settings),
-        ],
-      ),
-      body: Column(children: [
-        Expanded(
-          child: ListView.builder(
-            controller: sc,
-            padding: EdgeInsets.all(12),
-            itemCount: msgs.length,
-            itemBuilder: (_, i) {
-              final m = msgs[i];
-              final me = m.role == 'user';
-              return Align(
-                alignment: me ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: EdgeInsets.symmetric(vertical: 4),
-                  padding: EdgeInsets.all(12),
-                  constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.9),
-                  decoration: BoxDecoration(
-                    color: me ? Color(0xFF2F2F2F) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      MsgView(m.text.isEmpty ? '...' : m.text),
-                      if (!me && !busy) ProjectBar(m.text),
-                    ],
+    final t = Theme.of(context);
+    return Theme(
+      data: t.copyWith(colorScheme: t.colorScheme.copyWith(primary: _ac)),
+      child: Scaffold(
+        backgroundColor: kBg,
+        appBar: _appBar(),
+        body: Column(children: [
+          Expanded(
+            child: Stack(fit: StackFit.expand, children: [
+              msgs.isEmpty
+                  ? _welcome()
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: ListView.builder(
+                        controller: sc,
+                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                        itemCount: msgs.length,
+                        itemBuilder: (_, i) => _message(i),
+                      ),
+                    ),
+              if (!_stick && msgs.isNotEmpty)
+                Positioned(
+                  right: 16,
+                  bottom: 12,
+                  child: Material(
+                    color: kSurface2,
+                    shape: const CircleBorder(side: BorderSide(color: kLine)),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        _down(force: true);
+                        setState(() {});
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 22, color: kText),
+                      ),
+                    ),
                   ),
                 ),
-              );
-            },
-          ),
-        ),
-        SafeArea(
-          child: Padding(
-            padding: EdgeInsets.all(8),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: ctrl,
-                  minLines: 1,
-                  maxLines: 5,
-                  decoration: InputDecoration(
-                    hintText: coding ? 'Kya code banana hai?' : 'Kuch bhi poocho...',
-                    filled: true,
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none),
-                  ),
-                ),
-              ),
-              IconButton(icon: Icon(Icons.arrow_upward), onPressed: _send),
             ]),
           ),
+          _composer(),
+        ]),
+      ),
+    );
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n is ScrollUpdateNotification && n.dragDetails == null) return false;
+    if (n is ScrollUpdateNotification || n is ScrollEndNotification) {
+      final near = n.metrics.maxScrollExtent - n.metrics.pixels < 80;
+      if (near != _stick) setState(() => _stick = near);
+    }
+    return false;
+  }
+
+  String _status() {
+    if (apiKey.isEmpty) return 'API key abhi nahi daali';
+    final prov = providers.entries
+        .firstWhere((e) => e.value[0] == baseUrl,
+            orElse: () => MapEntry('Custom', ['', '']))
+        .key;
+    final name = model.split('/').last;
+    return prov == 'Custom' ? name : '$name on $prov';
+  }
+
+  PreferredSizeWidget _appBar() {
+    return AppBar(
+      toolbarHeight: 62,
+      titleSpacing: 18,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('master',
+                style: _font(
+                    'Bricolage Grotesque',
+                    const TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.8,
+                        height: 1.0))),
+            const SizedBox(width: 7),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 8,
+              height: 8,
+              margin: const EdgeInsets.only(top: 6),
+              decoration: BoxDecoration(color: _ac, shape: BoxShape.circle),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(_status(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: kMuted, height: 1.1)),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Chat saaf karo',
+          icon: const Icon(Icons.add_comment_outlined, size: 22),
+          onPressed: busy ? null : _clear,
         ),
+        PopupMenuButton<String>(
+          tooltip: 'Menu',
+          color: kSurface2,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: kLine),
+          ),
+          icon: const Icon(Icons.more_horiz_rounded),
+          onSelected: (v) {
+            if (v == 'settings') _settings();
+            if (v == 'github') _githubSettings(context);
+            if (v == 'tavily') _tavilyKeyDialog(context);
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+                value: 'settings',
+                child: _MenuRow(Icons.tune_rounded, 'AI settings')),
+            PopupMenuItem(
+                value: 'github',
+                child: _MenuRow(Icons.cloud_upload_outlined, 'GitHub push')),
+            PopupMenuItem(
+                value: 'tavily',
+                child: _MenuRow(Icons.travel_explore_rounded, 'Web search key')),
+          ],
+        ),
+        const SizedBox(width: 6),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Container(height: 1, color: kLine),
+      ),
+    );
+  }
+
+  Widget _message(int i) {
+    final m = msgs[i];
+    final me = m.role == 'user';
+    final last = i == msgs.length - 1;
+    final streaming = busy && last && !me;
+    if (me) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 6),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            constraints: BoxConstraints(
+                maxWidth: MediaQuery.of(context).size.width * .8),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+            decoration: BoxDecoration(
+              color: kSurface2,
+              border: Border.all(color: kLine),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(18),
+                topRight: Radius.circular(18),
+                bottomLeft: Radius.circular(18),
+                bottomRight: Radius.circular(5),
+              ),
+            ),
+            child: SelectableText(m.text,
+                style: const TextStyle(fontSize: 15.5, height: 1.45)),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (m.text.isEmpty)
+          (busy && last ? const _Dots() : const SizedBox.shrink())
+        else
+          MsgView(m.text, streaming: streaming, accent: _ac),
+        if (m.text.isNotEmpty && !streaming) ...[
+          ProjectBar(m.text),
+          Row(children: [
+            _iconBtn(Icons.copy_rounded, 'Copy', () {
+              Clipboard.setData(ClipboardData(text: m.text));
+              _toast(context, 'Copy ho gaya');
+            }, size: 16),
+            if (last) _iconBtn(Icons.refresh_rounded, 'Dobara banao', _regen, size: 16),
+          ]),
+        ],
       ]),
     );
   }
+
+  void _regen() {
+    if (busy) return;
+    final i = msgs.lastIndexWhere((m) => m.role == 'user');
+    if (i < 0) return;
+    final t = msgs[i].text;
+    setState(() => msgs.removeRange(i, msgs.length));
+    ctrl.text = t;
+    _send();
+  }
+
+  Widget _welcome() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 34, 22, 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Aaj kya\nbanayein?',
+                style: _font(
+                    'Bricolage Grotesque',
+                    const TextStyle(
+                        fontSize: 46,
+                        height: 1.02,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -1.8))),
+            const SizedBox(height: 14),
+            const Text('Poochho, code likhwao, ya poora project chalwa ke dekho.',
+                style: TextStyle(fontSize: 16, height: 1.5, color: kMuted)),
+            if (apiKey.isEmpty) ...[
+              const SizedBox(height: 18),
+              InkWell(
+                onTap: _settings,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: kWarn),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Row(children: [
+                    Icon(Icons.key_rounded, size: 18, color: kWarn),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text('Pehle AI ki API key daalo. Yahan dabao.',
+                          style: TextStyle(fontSize: 14, color: kWarn)),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
+            const SizedBox(height: 32),
+            _section('Code likhwao', kCode),
+            _prompt('Calculator banao aur chalake dikhao', true),
+            _prompt('Todo app ka project banao, 3 files me', true),
+            const SizedBox(height: 26),
+            _section('Seekho aur poochho', kChat),
+            _prompt('Python me decorators simple samjhao', false),
+            _prompt('Mere liye 7 din ka study plan banao', false),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String label, Color c) => Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(children: [
+          Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 8),
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 13.5, fontWeight: FontWeight.w600, color: kMuted)),
+        ]),
+      );
+
+  Widget _prompt(String text, bool forCode) => InkWell(
+        onTap: () => setState(() {
+          coding = forCode;
+          ctrl.text = text;
+          ctrl.selection = TextSelection.collapsed(offset: text.length);
+        }),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: kLine))),
+          child: Row(children: [
+            Expanded(
+                child: Text(text,
+                    style: const TextStyle(fontSize: 15.5, height: 1.35))),
+            const SizedBox(width: 10),
+            const Icon(Icons.north_east_rounded, size: 17, color: kFaint),
+          ]),
+        ),
+      );
+
+  Widget _composer() {
+    return Container(
+      decoration: const BoxDecoration(
+          color: kBg, border: Border(top: BorderSide(color: kLine))),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.fromLTRB(14, 4, 8, 8),
+                decoration: BoxDecoration(
+                  color: kSurface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                      color: _focused ? _ac : kLine,
+                      width: _focused ? 1.4 : 1),
+                ),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Focus(
+                    onFocusChange: (f) => setState(() => _focused = f),
+                    child: TextField(
+                      controller: ctrl,
+                      minLines: 1,
+                      maxLines: 6,
+                      cursorColor: _ac,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(fontSize: 16, height: 1.4),
+                      decoration: InputDecoration(
+                        hintText: coding ? 'Kya banana hai?' : 'Kuch bhi poocho',
+                        hintStyle:
+                            const TextStyle(color: kFaint, fontSize: 15.5),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.fromLTRB(2, 12, 2, 10),
+                      ),
+                    ),
+                  ),
+                  Row(children: [
+                    _modeSwitch(),
+                    if (!coding) ...[
+                      const SizedBox(width: 8),
+                      _seg('Web', Icons.travel_explore_rounded, web, kChat,
+                          _toggleWebSearch),
+                    ],
+                    const Spacer(),
+                    _sendButton(),
+                  ]),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _modeSwitch() => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: kBg,
+          borderRadius: BorderRadius.circular(17),
+          border: Border.all(color: kLine),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _seg('Chat', Icons.chat_bubble_outline_rounded, !coding, kChat,
+              busy ? null : () => setState(() => coding = false)),
+          _seg('Coding', Icons.terminal_rounded, coding, kCode,
+              busy ? null : () => setState(() => coding = true)),
+        ]),
+      );
+
+  Widget _seg(String label, IconData icon, bool on, Color color,
+          VoidCallback? tap) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: on ? color.withAlpha(36) : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 16, color: on ? color : kMuted),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: on ? color : kMuted)),
+          ]),
+        ),
+      );
+
+  Widget _sendButton() => GestureDetector(
+        onTap: () {
+          if (busy) {
+            setState(() => _stop = true);
+          } else {
+            _send();
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: busy ? kSurface2 : _ac,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: busy ? kWarn : Colors.transparent),
+          ),
+          child: Icon(busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+              size: 23, color: busy ? kWarn : kBg),
+        ),
+      );
+
+  Future<void> _toggleWebSearch() async {
+    var key = (await SharedPreferences.getInstance()).getString('tavilyKey') ?? '';
+    if (key.isEmpty) {
+      await _tavilyKeyDialog(context);
+      key = (await SharedPreferences.getInstance()).getString('tavilyKey') ?? '';
+    }
+    if (key.isNotEmpty && mounted) setState(() => web = !web);
+  }
 }
+
+class _MenuRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _MenuRow(this.icon, this.label);
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Icon(icon, size: 19, color: kMuted),
+        const SizedBox(width: 12),
+        Text(label, style: const TextStyle(fontSize: 14.5)),
+      ]);
+}
+
+class _Cursor extends StatefulWidget {
+  final Color color;
+  const _Cursor({required this.color});
+  @override
+  State<_Cursor> createState() => _CursorState();
+}
+
+class _CursorState extends State<_Cursor> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 700))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: _c,
+        child: Container(
+          width: 9,
+          height: 17,
+          decoration: BoxDecoration(
+              color: widget.color, borderRadius: BorderRadius.circular(3)),
+        ),
+      );
+}
+
+class _Dots extends StatefulWidget {
+  const _Dots();
+  @override
+  State<_Dots> createState() => _DotsState();
+}
+
+class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1100))
+    ..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  double _wave(double t) => t < .5 ? t * 2 : (1 - t) * 2;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) => Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < 3; i++)
+            Container(
+              margin: const EdgeInsets.only(right: 6, top: 10, bottom: 10),
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: kMuted
+                    .withAlpha((70 + 185 * _wave((_c.value - i * .18) % 1.0)).round()),
+              ),
+            ),
+        ]),
+      );
+}
+
+Widget _iconBtn(IconData i, String tip, VoidCallback onTap,
+        {VoidCallback? onLong, double size = 18}) =>
+    Tooltip(
+      message: tip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        onLongPress: onLong,
+        child: Padding(
+          padding: const EdgeInsets.all(9),
+          child: Icon(i, size: size, color: kMuted),
+        ),
+      ),
+    );
 
 List<InlineSpan> _md(String text) {
   final spans = <InlineSpan>[];
-  final re = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`');
+  final re = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(https?://[^)\s]+\)');
   final lines = text.split('\n');
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    var base = TextStyle();
-    final h = RegExp(r'^#{1,6}\s+(.*)$').firstMatch(line);
+    var base = const TextStyle();
+    final h = RegExp(r'^(#{1,6})\s+(.*)$').firstMatch(line);
     if (h != null) {
-      line = h.group(1)!;
-      base = TextStyle(fontWeight: FontWeight.bold, fontSize: 16);
+      line = h.group(2)!;
+      final lvl = h.group(1)!.length;
+      base = TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: lvl == 1 ? 21 : (lvl == 2 ? 18 : 16.5),
+          height: 1.6);
+    } else {
+      final b = RegExp(r'^(\s*)[-*•]\s+(.*)$').firstMatch(line);
+      if (b != null) line = '${b.group(1)}•  ${b.group(2)}';
     }
     var pos = 0;
     for (final m in re.allMatches(line)) {
@@ -459,51 +966,160 @@ List<InlineSpan> _md(String text) {
       }
       if (m.group(1) != null) {
         spans.add(TextSpan(
-            text: m.group(1), style: base.copyWith(fontWeight: FontWeight.bold)));
-      } else {
+            text: m.group(1),
+            style: base.copyWith(fontWeight: FontWeight.w700)));
+      } else if (m.group(2) != null) {
         spans.add(TextSpan(
             text: m.group(2),
+            style: _mono.copyWith(
+                fontSize: 13.5,
+                backgroundColor: kSurface2,
+                color: const Color(0xFFE9E2FF))));
+      } else {
+        spans.add(TextSpan(
+            text: m.group(3),
             style: base.copyWith(
-                fontFamily: 'monospace', backgroundColor: Color(0xFF2A2A2A))));
+                color: kChat,
+                decoration: TextDecoration.underline,
+                decorationColor: kChat)));
       }
       pos = m.end;
     }
     if (pos < line.length) {
       spans.add(TextSpan(text: line.substring(pos), style: base));
     }
-    if (i < lines.length - 1) spans.add(TextSpan(text: '\n'));
+    if (i < lines.length - 1) spans.add(const TextSpan(text: '\n'));
   }
+  return spans;
+}
+
+const _kw = {
+  'def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in',
+  'import', 'from', 'as', 'try', 'except', 'finally', 'with', 'lambda',
+  'pass', 'break', 'continue', 'raise', 'yield', 'None', 'True', 'False',
+  'and', 'or', 'not', 'is', 'async', 'await', 'function', 'const', 'let',
+  'var', 'new', 'this', 'null', 'true', 'false', 'undefined', 'export',
+  'default', 'switch', 'case', 'void', 'final', 'static', 'extends',
+  'implements', 'throw', 'catch', 'late', 'required', 'override', 'typeof',
+  'int', 'double', 'String', 'bool', 'print',
+};
+
+List<InlineSpan> _highlight(String code, String lang) {
+  const skip = {'markdown', 'md', 'text', 'txt', 'plaintext', 'output', 'console', 'json'};
+  if (skip.contains(lang) || code.length > 6000) return [TextSpan(text: code)];
+  final re = RegExp(
+      r'''(#[^\n]*|//[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)''');
+  final spans = <InlineSpan>[];
+  var pos = 0;
+  for (final m in re.allMatches(code)) {
+    if (m.start > pos) spans.add(TextSpan(text: code.substring(pos, m.start)));
+    final t = m.group(0)!;
+    Color? c;
+    FontStyle? fs;
+    if (m.group(1) != null) {
+      c = const Color(0xFF6C7384);
+      fs = FontStyle.italic;
+    } else if (m.group(2) != null) {
+      c = const Color(0xFF9BE3B8);
+    } else if (m.group(3) != null) {
+      c = const Color(0xFFF2B880);
+    } else if (_kw.contains(t)) {
+      c = const Color(0xFFC0B2FF);
+    } else if (m.end < code.length && code[m.end] == '(') {
+      c = const Color(0xFF7CC4FF);
+    }
+    spans.add(TextSpan(
+        text: t, style: c == null ? null : TextStyle(color: c, fontStyle: fs)));
+    pos = m.end;
+  }
+  if (pos < code.length) spans.add(TextSpan(text: code.substring(pos)));
   return spans;
 }
 
 class MsgView extends StatelessWidget {
   final String text;
-  MsgView(this.text);
+  final bool streaming;
+  final Color accent;
+  MsgView(this.text, {this.streaming = false, this.accent = kChat});
 
   @override
   Widget build(BuildContext context) {
     final parts = text.split('```');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < parts.length; i++)
-          if (i % 2 == 0)
-            (parts[i].trim().isEmpty
-                ? SizedBox.shrink()
-                : Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4),
-                    child: SelectableText.rich(
-                        TextSpan(children: _md(parts[i].trim())))))
-          else
-            CodeBlock(parts[i]),
-      ],
-    );
+    final out = <Widget>[];
+    String? file;
+    for (var i = 0; i < parts.length; i++) {
+      if (i.isEven) {
+        var t = parts[i];
+        String? next;
+        if (i + 1 < parts.length) {
+          final fm = RegExp(r'FILE:\s*[`*]*([\w\-./]+)[`*]*\s*$').firstMatch(t);
+          if (fm != null) {
+            next = fm.group(1);
+            t = t.substring(0, fm.start);
+          }
+        }
+        String? run;
+        final runRe =
+            RegExp(r'^[ \t]*[`*]*RUN:[ \t]*(.+?)[`*]*[ \t]*$', multiLine: true);
+        final rm = runRe.allMatches(t).toList();
+        if (rm.isNotEmpty) {
+          run = rm.last.group(1)!.trim();
+          t = t.replaceAll(runRe, '');
+        }
+        t = t.trim();
+        if (t.isNotEmpty) {
+          out.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: SelectableText.rich(TextSpan(
+                children: _md(t),
+                style: const TextStyle(fontSize: 15.5, height: 1.55))),
+          ));
+        }
+        if (run != null) out.add(_RunChip(run));
+        file = next;
+      } else {
+        out.add(CodeBlock(parts[i], file: file));
+        file = null;
+      }
+    }
+    if (streaming) {
+      out.add(Padding(
+          padding: const EdgeInsets.only(top: 6), child: _Cursor(color: accent)));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: out);
   }
+}
+
+class _RunChip extends StatelessWidget {
+  final String cmd;
+  const _RunChip(this.cmd);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: kSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: kLine),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.play_arrow_rounded, size: 17, color: kCode),
+            const SizedBox(width: 6),
+            Flexible(
+                child: Text(cmd,
+                    overflow: TextOverflow.ellipsis,
+                    style: _mono.copyWith(fontSize: 13))),
+          ]),
+        ),
+      );
 }
 
 class CodeBlock extends StatelessWidget {
   final String raw;
-  CodeBlock(this.raw);
+  final String? file;
+  CodeBlock(this.raw, {this.file});
 
   @override
   Widget build(BuildContext context) {
@@ -511,40 +1127,58 @@ class CodeBlock extends StatelessWidget {
     final nl = raw.indexOf('\n');
     final lang = nl == -1 ? '' : raw.substring(0, nl).trim().toLowerCase();
     final code = nl == -1 ? raw : raw.substring(nl + 1).trimRight();
-    final isFile = !plain.contains(lang);
+    final isFile = file != null || !plain.contains(lang);
+    final lines = '\n'.allMatches(code).length + 1;
+    final gutter = List.generate(lines, (i) => '${i + 1}').join('\n');
     return Container(
-      margin: EdgeInsets.symmetric(vertical: 6),
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-          color: Color(0xFF0D0D0D), borderRadius: BorderRadius.circular(12)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: EdgeInsets.only(left: 12),
+        color: const Color(0xFF101217),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kLine),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          decoration: const BoxDecoration(
+            color: kSurface,
+            border: Border(bottom: BorderSide(color: kLine)),
+          ),
+          padding: const EdgeInsets.fromLTRB(14, 2, 4, 2),
           child: Row(children: [
-            Text(lang.isEmpty ? 'code' : lang,
-                style: TextStyle(fontSize: 12, color: Colors.grey)),
-            Spacer(),
-            TextButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: code));
-                  _toast(context, 'Copy ho gaya');
-                },
-                child: Text('Copy')),
+            Expanded(
+              child: Text(file ?? (lang.isEmpty ? 'code' : lang),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13, color: kMuted, fontWeight: FontWeight.w600)),
+            ),
+            _iconBtn(Icons.copy_rounded, 'Copy', () {
+              Clipboard.setData(ClipboardData(text: code));
+              _toast(context, 'Copy ho gaya');
+            }),
             if (isFile) ...[
-              TextButton(
-                  onPressed: () => _save(context, lang, code),
-                  child: Text('Save file')),
-              TextButton(
-                  onPressed: () => _push(context, lang, code),
-                  onLongPress: () => _githubSettings(context),
-                  child: Text('Push')),
+              _iconBtn(Icons.download_rounded, 'Save file', () {
+                _nextFileName = file;
+                _save(context, lang, code);
+              }),
+              _iconBtn(Icons.cloud_upload_outlined, 'GitHub pe push', () {
+                _nextFileName = file;
+                _push(context, lang, code);
+              }, onLong: () => _githubSettings(context)),
             ],
           ]),
         ),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: SelectableText(code,
-              style: TextStyle(fontFamily: 'monospace', fontSize: 13)),
+          padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(gutter,
+                textAlign: TextAlign.right,
+                style: _mono.copyWith(color: kFaint)),
+            const SizedBox(width: 14),
+            SelectableText.rich(
+                TextSpan(children: _highlight(code, lang), style: _mono)),
+          ]),
         ),
       ]),
     );
@@ -556,7 +1190,12 @@ void _toast(BuildContext context, String msg) {
       SnackBar(content: Text(msg), duration: Duration(seconds: 6)));
 }
 
+String? _nextFileName;
+
 String _fileName(String lang, String code) {
+  final forced = _nextFileName;
+  _nextFileName = null;
+  if (forced != null && forced.isNotEmpty) return forced.split('/').last;
   const ext = {
     'python': 'py', 'py': 'py', 'dart': 'dart', 'javascript': 'js',
     'js': 'js', 'typescript': 'ts', 'html': 'html', 'css': 'css',
