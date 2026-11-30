@@ -21,7 +21,7 @@ class Msg {
 const codingPrompt =
     'You are Master Coding, an expert programmer. Write complete, working, '
     'well-structured code. Put code in markdown code blocks and keep explanations short. '
-    'When the user asks for a project or several files, put EACH file in its own code block, '
+    'When the user asks for a project, a runnable program or several files, put EACH file in its own code block, '
     'and write a line starting with FILE: then the relative path (for example FILE: src/main.py) '
     'immediately before each block, with no other text between that line and the block. '
     'Use only relative paths and include every needed file (README, requirements, etc).';
@@ -570,11 +570,18 @@ class ProjectBar extends StatelessWidget {
     if (files.isEmpty) return SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(top: 8),
-      child: FilledButton.icon(
-        onPressed: () => _pushProject(context, files),
-        icon: Icon(Icons.cloud_upload_outlined),
-        label: Text('Approve & Push ${files.length} files'),
-      ),
+      child: Wrap(spacing: 8, children: [
+        FilledButton.icon(
+          onPressed: () => _runProject(context, files),
+          icon: Icon(Icons.play_arrow),
+          label: Text('Run & auto-fix'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => _pushProject(context, files),
+          icon: Icon(Icons.cloud_upload_outlined),
+          label: Text('Push ${files.length} files'),
+        ),
+      ]),
     );
   }
 }
@@ -665,4 +672,199 @@ Future<void> _pushProject(
     done++;
   }
   _toast(context, 'Pushed $done files: $repo/$base');
+}
+
+const fixPrompt =
+    'You fix code. You get the files, the command that was run and its error output. '
+    'Return ONLY the corrected files. For each changed file write a line FILE: relative/path '
+    'followed by a code block with the FULL file content. No other text.';
+
+Future<String> _aiCall(List<Map<String, String>> messages) async {
+  final p = await SharedPreferences.getInstance();
+  final base = (p.getString('baseUrl') ?? 'https://api.groq.com/openai/v1')
+      .replaceAll(RegExp(r'/+$'), '');
+  final model = p.getString('model') ?? 'openai/gpt-oss-120b';
+  final key = p.getString('apiKey|$base') ??
+      p.getString('apiKey|${p.getString('baseUrl')}') ??
+      p.getString('apiKey') ??
+      '';
+  final res = await http.post(
+    Uri.parse('$base/chat/completions'),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $key',
+    },
+    body: jsonEncode({'model': model, 'messages': messages}),
+  );
+  if (res.statusCode != 200) {
+    throw 'AI error ${res.statusCode}: ${utf8.decode(res.bodyBytes)}';
+  }
+  final j = jsonDecode(utf8.decode(res.bodyBytes));
+  return (j['choices'][0]['message']['content'] ?? '').toString();
+}
+
+Future<Map<String, dynamic>> _runRemote(
+    String token, Map<String, String> files, String command) async {
+  final res = await http
+      .post(
+        Uri.parse('http://127.0.0.1:8765/run'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'files': files, 'command': command}),
+      )
+      .timeout(Duration(seconds: 40));
+  final j = jsonDecode(utf8.decode(res.bodyBytes));
+  if (res.statusCode != 200) throw '${j['error'] ?? res.statusCode}';
+  return Map<String, dynamic>.from(j);
+}
+
+Future<void> _runProject(
+    BuildContext context, Map<String, String> files) async {
+  final p = await SharedPreferences.getInstance();
+  var guess = 'python main.py';
+  if (!files.containsKey('main.py')) {
+    final py = files.keys.where((k) => k.endsWith('.py'));
+    final js = files.keys.where((k) => k.endsWith('.js'));
+    if (py.isNotEmpty) {
+      guess = 'python ${py.first}';
+    } else if (js.isNotEmpty) {
+      guess = 'node ${js.first}';
+    }
+  }
+  final cmd = TextEditingController(text: guess);
+  final tok = TextEditingController(text: p.getString('runToken') ?? '');
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Run karein?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Ye code tumhare Termux me chalega. Pehle code dekh lo.',
+                style: TextStyle(fontSize: 13)),
+            TextField(
+                controller: cmd,
+                decoration: InputDecoration(labelText: 'Command')),
+            TextField(
+                controller: tok,
+                obscureText: true,
+                decoration: InputDecoration(labelText: 'Runner token')),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true), child: Text('Run')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await p.setString('runToken', tok.text.trim());
+  await showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => RunDialog(files, cmd.text.trim(), tok.text.trim()),
+  );
+}
+
+class RunDialog extends StatefulWidget {
+  final Map<String, String> files;
+  final String command;
+  final String token;
+  RunDialog(this.files, this.command, this.token);
+  @override
+  State<RunDialog> createState() => _RunDialogState();
+}
+
+class _RunDialogState extends State<RunDialog> {
+  late Map<String, String> files = Map.of(widget.files);
+  String log = '';
+  bool running = true;
+  bool success = false;
+
+  void _add(String s) {
+    if (mounted) setState(() => log += s);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    try {
+      for (var i = 1; i <= 4; i++) {
+        _add('▶ Run $i: ${widget.command}\n');
+        final r = await _runRemote(widget.token, files, widget.command);
+        final out = '${r['stdout']}${r['stderr']}'.trim();
+        _add(out.isEmpty ? '(koi output nahi)\n' : '$out\n');
+        if (r['code'] == 0) {
+          _add('✅ Chal gaya!\n');
+          if (mounted) setState(() => success = true);
+          break;
+        }
+        _add('❌ Error (exit ${r['code']})\n');
+        if (i == 4) {
+          _add('4 koshish ho gayi, ruk gaya.\n');
+          break;
+        }
+        _add('🛠️ AI fix kar raha hai...\n');
+        final dump = files.entries
+            .map((e) => 'FILE: ${e.key}\n```\n${e.value}```')
+            .join('\n\n');
+        final reply = await _aiCall([
+          {'role': 'system', 'content': fixPrompt},
+          {
+            'role': 'user',
+            'content':
+                'Command: ${widget.command}\n\nFiles:\n$dump\n\nOutput/Error:\n$out'
+          },
+        ]);
+        final nf = _parseFiles(reply);
+        if (nf.isEmpty) {
+          _add('AI ne fixed files nahi di, ruk gaya.\n');
+          break;
+        }
+        files.addAll(nf);
+        _add('Updated: ${nf.keys.join(', ')}\n');
+      }
+    } catch (e) {
+      _add('⚠️ $e\n(Connection error ho to Termux me runner chalu karo: python ~/runner.py)\n');
+    }
+    if (mounted) setState(() => running = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(running ? 'Chal raha hai...' : success ? 'Ho gaya ✅' : 'Run & auto-fix'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 320,
+        child: SingleChildScrollView(
+          child: SelectableText(log,
+              style: TextStyle(fontFamily: 'monospace', fontSize: 12)),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Clipboard.setData(ClipboardData(text: log)),
+            child: Text('Copy log')),
+        if (!running && success)
+          TextButton(
+              onPressed: () => _pushProject(context, files),
+              child: Text('Push')),
+        TextButton(
+            onPressed: running ? null : () => Navigator.pop(context),
+            child: Text('Close')),
+      ],
+    );
+  }
 }
