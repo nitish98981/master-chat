@@ -1,9 +1,9 @@
-import 'dart:io';
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(MaterialApp(
@@ -28,6 +28,13 @@ const reviewPrompt =
     'Otherwise reply in the form: FIX: followed by the full corrected code in a markdown code block '
     'and a one-line list of what you fixed.';
 
+const Map<String, List<String>> providers = {
+  'Groq': ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b'],
+  'OpenRouter': ['https://openrouter.ai/api/v1', 'openai/gpt-oss-120b:free'],
+  'OpenAI': ['https://api.openai.com/v1', 'gpt-4o-mini'],
+  'Custom': ['', ''],
+};
+
 class ChatScreen extends StatefulWidget {
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -36,6 +43,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final msgs = <Msg>[];
   final ctrl = TextEditingController();
+  final sc = ScrollController();
   bool busy = false;
   bool coding = false;
   String baseUrl = 'https://api.groq.com/openai/v1';
@@ -52,8 +60,27 @@ class _ChatScreenState extends State<ChatScreen> {
     final p = await SharedPreferences.getInstance();
     setState(() {
       baseUrl = p.getString('baseUrl') ?? baseUrl;
-      apiKey = p.getString('apiKey') ?? '';
       model = p.getString('model') ?? model;
+      apiKey = p.getString('apiKey|$baseUrl') ?? p.getString('apiKey') ?? '';
+      final h = p.getString('history');
+      if (h != null) {
+        try {
+          msgs.addAll((jsonDecode(h) as List).map((e) => Msg(e['role'], e['text'])));
+        } catch (_) {}
+      }
+    });
+    _down();
+  }
+
+  Future<void> _saveHistory() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('history',
+        jsonEncode(msgs.map((m) => {'role': m.role, 'text': m.text}).toList()));
+  }
+
+  void _down() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (sc.hasClients) sc.jumpTo(sc.position.maxScrollExtent);
     });
   }
 
@@ -101,24 +128,32 @@ class _ChatScreenState extends State<ChatScreen> {
       msgs.add(Msg('assistant', ''));
       busy = true;
     });
+    _down();
     final reply = msgs.last;
-    final history = msgs
+    final all = msgs
         .where((m) => m != reply)
         .map((m) => {'role': m.role, 'content': m.text})
         .toList();
+    final history = all.length > 20 ? all.sublist(all.length - 20) : all;
+    void onTok(String t) {
+      setState(() => reply.text += t);
+      _down();
+    }
+
     try {
       if (!coding) {
-        await _call(history, onToken: (t) => setState(() => reply.text += t));
+        await _call(history, onToken: onTok);
       } else {
         final code = await _call(
           [
             {'role': 'system', 'content': codingPrompt},
             ...history
           ],
-          onToken: (t) => setState(() => reply.text += t),
+          onToken: onTok,
         );
         const status = '\n\n🔍 Check kar raha hoon...';
         setState(() => reply.text += status);
+        _down();
         final review = await _call([
           {'role': 'system', 'content': reviewPrompt},
           {'role': 'user', 'content': 'Request:\n$text\n\nCode:\n$code'},
@@ -138,38 +173,89 @@ class _ChatScreenState extends State<ChatScreen> {
       reply.text = 'Error: $e';
     }
     setState(() => busy = false);
+    _down();
+    _saveHistory();
   }
 
-  void _settings() {
-    final b = TextEditingController(text: baseUrl);
-    final k = TextEditingController(text: apiKey);
-    final m = TextEditingController(text: model);
+  void _clear() {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text('Settings'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: b, decoration: InputDecoration(labelText: 'Base URL')),
-          TextField(controller: k, obscureText: true, decoration: InputDecoration(labelText: 'API key')),
-          TextField(controller: m, decoration: InputDecoration(labelText: 'Model')),
-        ]),
+      builder: (ctx) => AlertDialog(
+        title: Text('Chat saaf karein?'),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Nahi')),
           TextButton(
             onPressed: () async {
               final p = await SharedPreferences.getInstance();
-              await p.setString('baseUrl', b.text.trim());
-              await p.setString('apiKey', k.text.trim());
-              await p.setString('model', m.text.trim());
-              setState(() {
-                baseUrl = b.text.trim();
-                apiKey = k.text.trim();
-                model = m.text.trim();
-              });
-              Navigator.pop(context);
+              await p.remove('history');
+              setState(() => msgs.clear());
+              Navigator.pop(ctx);
             },
-            child: Text('Save'),
+            child: Text('Haan'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _settings() async {
+    final p = await SharedPreferences.getInstance();
+    final b = TextEditingController(text: baseUrl);
+    final k = TextEditingController(text: apiKey);
+    final m = TextEditingController(text: model);
+    String prov = providers.entries
+        .firstWhere((e) => e.value[0] == baseUrl,
+            orElse: () => MapEntry('Custom', ['', '']))
+        .key;
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text('Settings'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButton<String>(
+                isExpanded: true,
+                value: prov,
+                items: providers.keys
+                    .map((n) => DropdownMenuItem(value: n, child: Text(n)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setD(() {
+                    prov = v;
+                    if (v != 'Custom') {
+                      b.text = providers[v]![0];
+                      m.text = providers[v]![1];
+                    }
+                    k.text = p.getString('apiKey|${b.text}') ?? '';
+                  });
+                },
+              ),
+              TextField(controller: b, decoration: InputDecoration(labelText: 'Base URL')),
+              TextField(controller: k, obscureText: true, decoration: InputDecoration(labelText: 'API key')),
+              TextField(controller: m, decoration: InputDecoration(labelText: 'Model')),
+            ]),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final url = b.text.trim();
+                await p.setString('baseUrl', url);
+                await p.setString('model', m.text.trim());
+                await p.setString('apiKey|$url', k.text.trim());
+                setState(() {
+                  baseUrl = url;
+                  model = m.text.trim();
+                  apiKey = k.text.trim();
+                });
+                Navigator.pop(ctx);
+              },
+              child: Text('Save'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -184,12 +270,14 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(coding ? Icons.code : Icons.chat_bubble_outline),
             onPressed: () => setState(() => coding = !coding),
           ),
+          IconButton(icon: Icon(Icons.delete_outline), onPressed: _clear),
           IconButton(icon: Icon(Icons.settings), onPressed: _settings),
         ],
       ),
       body: Column(children: [
         Expanded(
           child: ListView.builder(
+            controller: sc,
             padding: EdgeInsets.all(12),
             itemCount: msgs.length,
             itemBuilder: (_, i) {
@@ -239,6 +327,42 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
+List<InlineSpan> _md(String text) {
+  final spans = <InlineSpan>[];
+  final re = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`');
+  final lines = text.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var base = TextStyle();
+    final h = RegExp(r'^#{1,6}\s+(.*)$').firstMatch(line);
+    if (h != null) {
+      line = h.group(1)!;
+      base = TextStyle(fontWeight: FontWeight.bold, fontSize: 16);
+    }
+    var pos = 0;
+    for (final m in re.allMatches(line)) {
+      if (m.start > pos) {
+        spans.add(TextSpan(text: line.substring(pos, m.start), style: base));
+      }
+      if (m.group(1) != null) {
+        spans.add(TextSpan(
+            text: m.group(1), style: base.copyWith(fontWeight: FontWeight.bold)));
+      } else {
+        spans.add(TextSpan(
+            text: m.group(2),
+            style: base.copyWith(
+                fontFamily: 'monospace', backgroundColor: Color(0xFF2A2A2A))));
+      }
+      pos = m.end;
+    }
+    if (pos < line.length) {
+      spans.add(TextSpan(text: line.substring(pos), style: base));
+    }
+    if (i < lines.length - 1) spans.add(TextSpan(text: '\n'));
+  }
+  return spans;
+}
+
 class MsgView extends StatelessWidget {
   final String text;
   MsgView(this.text);
@@ -255,7 +379,8 @@ class MsgView extends StatelessWidget {
                 ? SizedBox.shrink()
                 : Padding(
                     padding: EdgeInsets.symmetric(vertical: 4),
-                    child: SelectableText(parts[i].trim())))
+                    child: SelectableText.rich(
+                        TextSpan(children: _md(parts[i].trim())))))
           else
             CodeBlock(parts[i]),
       ],
@@ -269,9 +394,11 @@ class CodeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const plain = {'', 'text', 'txt', 'plaintext', 'output', 'console', 'bash', 'sh', 'shell', 'code'};
     final nl = raw.indexOf('\n');
     final lang = nl == -1 ? '' : raw.substring(0, nl).trim().toLowerCase();
     final code = nl == -1 ? raw : raw.substring(nl + 1).trimRight();
+    final isFile = !plain.contains(lang);
     return Container(
       margin: EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
@@ -289,13 +416,15 @@ class CodeBlock extends StatelessWidget {
                   _toast(context, 'Copy ho gaya');
                 },
                 child: Text('Copy')),
-            TextButton(
-                onPressed: () => _save(context, lang, code),
-                child: Text('Save file')),
-            TextButton(
-                onPressed: () => _push(context, lang, code),
-                onLongPress: () => _githubSettings(context),
-                child: Text('Push')),
+            if (isFile) ...[
+              TextButton(
+                  onPressed: () => _save(context, lang, code),
+                  child: Text('Save file')),
+              TextButton(
+                  onPressed: () => _push(context, lang, code),
+                  onLongPress: () => _githubSettings(context),
+                  child: Text('Push')),
+            ],
           ]),
         ),
         SingleChildScrollView(
@@ -314,17 +443,20 @@ void _toast(BuildContext context, String msg) {
       SnackBar(content: Text(msg), duration: Duration(seconds: 6)));
 }
 
-Future<void> _save(BuildContext context, String lang, String code) async {
+String _fileName(String lang, String code) {
   const ext = {
     'python': 'py', 'py': 'py', 'dart': 'dart', 'javascript': 'js',
     'js': 'js', 'typescript': 'ts', 'html': 'html', 'css': 'css',
-    'bash': 'sh', 'sh': 'sh', 'java': 'java', 'cpp': 'cpp', 'c': 'c',
-    'json': 'json', 'kotlin': 'kt',
+    'java': 'java', 'cpp': 'cpp', 'c': 'c', 'json': 'json', 'kotlin': 'kt',
   };
   final first = code.split('\n').first;
   final m = RegExp(r'^\s*(?:#|//)\s*([\w\-]+\.\w+)\s*$').firstMatch(first);
-  final name = m?.group(1) ??
+  return m?.group(1) ??
       'master_${DateTime.now().millisecondsSinceEpoch}.${ext[lang] ?? 'txt'}';
+}
+
+Future<void> _save(BuildContext context, String lang, String code) async {
+  final name = _fileName(lang, code);
   try {
     final dir = await getExternalStorageDirectory() ??
         await getApplicationDocumentsDirectory();
@@ -334,19 +466,6 @@ Future<void> _save(BuildContext context, String lang, String code) async {
   } catch (e) {
     _toast(context, 'Save error: $e');
   }
-}
-
-String _fileName(String lang, String code) {
-  const ext = {
-    'python': 'py', 'py': 'py', 'dart': 'dart', 'javascript': 'js',
-    'js': 'js', 'typescript': 'ts', 'html': 'html', 'css': 'css',
-    'bash': 'sh', 'sh': 'sh', 'java': 'java', 'cpp': 'cpp', 'c': 'c',
-    'json': 'json', 'kotlin': 'kt',
-  };
-  final first = code.split('\n').first;
-  final m = RegExp(r'^\s*(?:#|//)\s*([\w\-]+\.\w+)\s*$').firstMatch(first);
-  return m?.group(1) ??
-      'master_${DateTime.now().millisecondsSinceEpoch}.${ext[lang] ?? 'txt'}';
 }
 
 Future<void> _githubSettings(BuildContext context) async {
