@@ -1,25 +1,24 @@
-name: Build debug APK
+name: Build APK
 on:
   push:
+    paths-ignore: ['generated/**']
   workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip project
-        run: unzip -q Nova-stage1.zip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
         with:
-          gradle-version: 8.7
-      - name: Build
-        working-directory: Nova
-        run: gradle assembleDebug --stacktrace
+          channel: stable
+      - run: flutter create --platforms=android --project-name master_chat .
+      - run: bash setup.sh
+      - run: flutter build apk --release --target-platform android-arm
       - uses: actions/upload-artifact@v4
         with:
-          name: Nova-debug-apk
-          path: Nova/app/build/outputs/apk/debug/app-debug.apk
+          name: apk
+          path: build/app/outputs/flutter-apk/app-release.apk
