@@ -173,6 +173,9 @@ Map<String, List<String>> providers = {
   'Groq': ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b'],
   'OpenRouter': ['https://openrouter.ai/api/v1', 'openai/gpt-oss-120b:free'],
   'OpenAI': ['https://api.openai.com/v1', 'gpt-4o-mini'],
+  'NVIDIA': ['https://integrate.api.nvidia.com/v1', 'meta/llama-3.3-70b-instruct'],
+  'Gemini': ['https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.0-flash'],
+  'DeepSeek': ['https://api.deepseek.com/v1', 'deepseek-chat'],
   'Custom': ['', ''],
 };
 
@@ -182,7 +185,11 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final msgs = <Msg>[];
+  List<Msg> msgs = <Msg>[];
+  final chats = <Chat>[];
+  final projects = <Project>[];
+  final _openProj = <String>{};
+  Chat cur = Chat('0');
   final ctrl = TextEditingController();
   final sc = ScrollController();
   bool busy = false;
@@ -202,24 +209,86 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    var cl = <Chat>[];
+    var pl = <Project>[];
+    try {
+      final c = p.getString('chats');
+      if (c != null) {
+        cl = (jsonDecode(c) as List)
+            .map((e) => Chat.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (_) {}
+    try {
+      final pj = p.getString('projects');
+      if (pj != null) {
+        pl = (jsonDecode(pj) as List)
+            .map((e) => Project.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (_) {}
+    if (cl.isEmpty) {
+      final h = p.getString('history');
+      if (h != null) {
+        try {
+          final ms = (jsonDecode(h) as List)
+              .map((e) => Msg(e['role'], e['text']))
+              .toList();
+          if (ms.isNotEmpty) {
+            cl.add(Chat(_newId(),
+                title: 'Purani chat',
+                msgs: ms,
+                updated: DateTime.now().millisecondsSinceEpoch));
+          }
+        } catch (_) {}
+      }
+    }
+    final curId = p.getString('curChat');
+    Chat? found;
+    for (final c in cl) {
+      if (c.id == curId) found = c;
+    }
+    if (found == null && cl.isNotEmpty) {
+      cl.sort((a, b) => b.updated.compareTo(a.updated));
+      found = cl.first;
+    }
+    final cc = found ?? Chat(_newId());
+    if (!cl.contains(cc)) cl.add(cc);
     setState(() {
       baseUrl = p.getString('baseUrl') ?? baseUrl;
       model = p.getString('model') ?? model;
       apiKey = p.getString('apiKey|$baseUrl') ?? p.getString('apiKey') ?? '';
-      final h = p.getString('history');
-      if (h != null) {
-        try {
-          msgs.addAll((jsonDecode(h) as List).map((e) => Msg(e['role'], e['text'])));
-        } catch (_) {}
-      }
+      chats
+        ..clear()
+        ..addAll(cl);
+      projects
+        ..clear()
+        ..addAll(pl);
+      cur = cc;
+      msgs = cc.msgs;
+      if (cc.projectId != null) _openProj.add(cc.projectId!);
     });
     _down();
   }
 
   Future<void> _saveHistory() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('history',
-        jsonEncode(msgs.map((m) => {'role': m.role, 'text': m.text}).toList()));
+    if (cur.title == 'Nayi chat') {
+      final fu = msgs.where((m) => m.role == 'user');
+      if (fu.isNotEmpty) {
+        final t = fu.first.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+        cur.title = t.length > 38 ? t.substring(0, 38) + '…' : t;
+      }
+    }
+    if (msgs.isNotEmpty) cur.updated = DateTime.now().millisecondsSinceEpoch;
+    await p.setString(
+        'chats',
+        jsonEncode(chats
+            .where((c) => c.msgs.isNotEmpty || c == cur)
+            .map((c) => c.toJson())
+            .toList()));
+    await p.setString('projects', jsonEncode(projects.map((x) => x.toJson()).toList()));
+    await p.setString('curChat', cur.id);
   }
 
   void _down({bool force = false}) {
@@ -230,14 +299,29 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<String> _call(List<Map<String, String>> messages,
-      {void Function(String)? onToken}) async {
+      {void Function(String)? onToken,
+      bool ctx = true,
+      bool respectStop = true}) async {
+    var out0 = messages;
+    final pc = ctx ? _projCtx() : null;
+    if (pc != null) {
+      out0 = List<Map<String, String>>.from(messages);
+      if (out0.isNotEmpty && out0.first['role'] == 'system') {
+        out0[0] = {
+          'role': 'system',
+          'content': '${out0.first['content']}\n\n$pc'
+        };
+      } else {
+        out0.insert(0, {'role': 'system', 'content': pc});
+      }
+    }
     final url = baseUrl.replaceAll(RegExp(r'/+$'), '');
     final req = http.Request('POST', Uri.parse('$url/chat/completions'));
     req.headers.addAll({
       'Content-Type': 'application/json',
       'Authorization': 'Bearer $apiKey',
     });
-    req.body = jsonEncode({'model': model, 'stream': true, 'messages': messages});
+    req.body = jsonEncode({'model': model, 'stream': true, 'messages': out0});
     final res = await http.Client().send(req);
     if (res.statusCode != 200) {
       throw 'Error ${res.statusCode}: ${await res.stream.bytesToString()}';
@@ -246,7 +330,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await for (final line in res.stream
         .transform(utf8.decoder)
         .transform(LineSplitter())) {
-      if (_stop) throw 'STOP';
+      if (respectStop && _stop) throw 'STOP';
       if (!line.startsWith('data: ')) continue;
       final d = line.substring(6).trim();
       if (d == '[DONE]') break;
@@ -308,7 +392,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final review = await _call([
           {'role': 'system', 'content': reviewPrompt},
           {'role': 'user', 'content': 'Request:\n$text\n\nCode:\n$code'},
-        ]);
+        ], ctx: false);
         setState(() {
           reply.text = reply.text.replaceFirst(status, '');
           if (review.trim().startsWith('OK')) {
@@ -416,9 +500,13 @@ class _ChatScreenState extends State<ChatScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Nahi')),
           TextButton(
             onPressed: () async {
-              final p = await SharedPreferences.getInstance();
-              await p.remove('history');
-              setState(() => msgs.clear());
+              setState(() {
+                msgs.clear();
+                cur.summary = '';
+                cur.sumCount = 0;
+                cur.title = 'Nayi chat';
+              });
+              _saveHistory();
               Navigator.pop(ctx);
             },
             child: Text('Haan'),
@@ -498,6 +586,548 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {}
   }
 
+  Project? _projOf(String? id) {
+    if (id == null) return null;
+    for (final p in projects) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  Map<String, String> _projectFiles(String pid) {
+    final out = <String, String>{};
+    final cs = chats.where((c) => c.projectId == pid).toList();
+    cs.sort((a, b) => a.updated.compareTo(b.updated));
+    for (final c in cs) {
+      for (final m in c.msgs) {
+        if (m.role != 'assistant') continue;
+        final f = _parseFiles(m.text);
+        if (f.isNotEmpty) {
+          out.addAll(f);
+        } else {
+          final h = RegExp(r'```html\n([\s\S]*?)```').firstMatch(m.text);
+          if (h != null) out['index.html'] = h.group(1)!;
+        }
+      }
+    }
+    return out;
+  }
+
+  String _brief(Chat o) {
+    if (o.summary.trim().isNotEmpty) return o.summary.trim();
+    final tail = o.msgs.length > 4 ? o.msgs.sublist(o.msgs.length - 4) : o.msgs;
+    return tail.map((m) {
+      var t = m.text.replaceAll(RegExp(r'\s+'), ' ');
+      if (t.length > 220) t = t.substring(0, 220) + '...';
+      return '${m.role}: $t';
+    }).join(' | ');
+  }
+
+  String? _projCtx() {
+    final pr = _projOf(cur.projectId);
+    if (pr == null) return null;
+    final sb = StringBuffer(
+        'You are working inside a project named "${pr.name}". Keep every answer consistent with this project and continue from the earlier work.');
+    if (pr.notes.trim().isNotEmpty) {
+      sb.write('\n\nProject instructions from the user:\n${pr.notes.trim()}');
+    }
+    final others = chats
+        .where((c) => c.projectId == pr.id && c != cur && c.msgs.isNotEmpty)
+        .toList();
+    others.sort((a, b) => a.updated.compareTo(b.updated));
+    if (others.isNotEmpty) {
+      sb.write('\n\nEarlier chats in this project:');
+      for (final o in others) {
+        sb.write('\n- ${o.title}: ${_brief(o)}');
+      }
+    }
+    final files = _projectFiles(pr.id);
+    if (files.isNotEmpty) {
+      sb.write(
+          '\n\nCurrent project files (latest versions). If you change a file, write its full updated version again with a FILE: line before the code block:');
+      var used = 0;
+      for (final e in files.entries) {
+        var v = e.value;
+        if (v.length > 4000) v = v.substring(0, 4000) + '\n...(cut)';
+        if (used + v.length > 14000) break;
+        used += v.length;
+        sb.write('\n\nFILE: ${e.key}\n```\n$v\n```');
+      }
+    }
+    return sb.toString();
+  }
+
+  Future<void> _summarize(Chat c) async {
+    if (apiKey.isEmpty ||
+        c.projectId == null ||
+        c.msgs.isEmpty ||
+        c.msgs.length == c.sumCount) {
+      return;
+    }
+    final count = c.msgs.length;
+    var t = c.msgs.map((m) {
+      final x = m.text.length > 1500 ? m.text.substring(0, 1500) : m.text;
+      return '${m.role}: $x';
+    }).join('\n');
+    if (t.length > 9000) t = t.substring(t.length - 9000);
+    try {
+      final s = await _call([
+        {
+          'role': 'system',
+          'content':
+              'Summarize this chat in at most 120 words so it can be continued later: what was built or decided, file names, and open problems. Reply with the summary only.'
+        },
+        {'role': 'user', 'content': t},
+      ], ctx: false, respectStop: false);
+      c.summary = s.trim();
+      c.sumCount = count;
+      _saveHistory();
+    } catch (_) {}
+  }
+
+  bool _blockedByBusy() {
+    if (busy) {
+      _toast(context, 'Pehle jawab khatam hone do ya Stop dabao');
+      return true;
+    }
+    return false;
+  }
+
+  void _leave() {
+    final old = cur;
+    if (old.msgs.isEmpty) {
+      chats.remove(old);
+    } else {
+      _summarize(old);
+    }
+  }
+
+  void _openChat(Chat c) {
+    if (c == cur || _blockedByBusy()) return;
+    _leave();
+    setState(() {
+      cur = c;
+      msgs = c.msgs;
+      _stick = true;
+      if (c.projectId != null) _openProj.add(c.projectId!);
+    });
+    _down(force: true);
+    _saveHistory();
+  }
+
+  void _newChat({String? projectId}) {
+    if (_blockedByBusy()) return;
+    if (cur.msgs.isEmpty) {
+      setState(() {
+        cur.projectId = projectId;
+        if (projectId != null) _openProj.add(projectId);
+      });
+      return;
+    }
+    _leave();
+    final c = Chat(_newId(), projectId: projectId);
+    chats.add(c);
+    setState(() {
+      cur = c;
+      msgs = c.msgs;
+      _stick = true;
+      if (projectId != null) _openProj.add(projectId);
+    });
+    _saveHistory();
+  }
+
+  Future<bool> _confirm(String title, [String? body]) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: body == null ? null : Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Nahi')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Haan')),
+        ],
+      ),
+    );
+    return r == true;
+  }
+
+  Future<void> _projectDialog({Project? edit}) async {
+    final n = TextEditingController(text: edit?.name ?? '');
+    final t = TextEditingController(text: edit?.notes ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(edit == null ? 'Naya project' : 'Project edit karo'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: n,
+                autofocus: true,
+                decoration: InputDecoration(labelText: 'Project ka naam')),
+            TextField(
+                controller: t,
+                minLines: 2,
+                maxLines: 5,
+                decoration: InputDecoration(
+                    labelText: 'Rules / notes (optional)',
+                    helperText: 'Is project ki har chat ye yaad rakhegi')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || n.text.trim().isEmpty || !mounted) return;
+    if (edit != null) {
+      setState(() {
+        edit.name = n.text.trim();
+        edit.notes = t.text.trim();
+      });
+      _saveHistory();
+      return;
+    }
+    final pr = Project(_newId(), n.text.trim(), notes: t.text.trim());
+    setState(() => projects.add(pr));
+    _newChat(projectId: pr.id);
+  }
+
+  Future<void> _renameChat(Chat c) async {
+    final n = TextEditingController(text: c.title);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Chat ka naam'),
+        content: TextField(controller: n, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true && n.text.trim().isNotEmpty) {
+      setState(() => c.title = n.text.trim());
+      _saveHistory();
+    }
+  }
+
+  Future<void> _moveChat(Chat c) async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('Kis project me rakhein?'),
+        children: [
+          SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, ''), child: Text('Koi project nahi')),
+          for (final p in projects)
+            SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, p.id), child: Text(p.name)),
+        ],
+      ),
+    );
+    if (r == null) return;
+    setState(() {
+      c.projectId = r.isEmpty ? null : r;
+      if (r.isNotEmpty) _openProj.add(r);
+    });
+    _saveHistory();
+    if (r.isNotEmpty && c != cur) _summarize(c);
+  }
+
+  Future<void> _deleteChat(Chat c) async {
+    if (busy && c == cur) {
+      _blockedByBusy();
+      return;
+    }
+    if (!await _confirm('Chat delete karein?', c.title)) return;
+    setState(() {
+      chats.remove(c);
+      if (c == cur) {
+        final n = Chat(_newId(), projectId: c.projectId);
+        chats.add(n);
+        cur = n;
+        msgs = n.msgs;
+      }
+    });
+    _saveHistory();
+  }
+
+  Future<void> _deleteProject(Project pr) async {
+    if (!await _confirm('Project delete karein?',
+        'Chats delete nahi hongi, bas project se bahar aa jayengi.')) {
+      return;
+    }
+    setState(() {
+      for (final c in chats) {
+        if (c.projectId == pr.id) c.projectId = null;
+      }
+      projects.remove(pr);
+    });
+    _saveHistory();
+  }
+
+  Future<void> _pickModel() async {
+    final r = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kSurface,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (_) => FractionallySizedBox(
+          heightFactor: .82, child: ModelPicker(baseUrl, model)),
+    );
+    if (r == null || !mounted) return;
+    if (r['settings'] == true) {
+      _settings();
+      return;
+    }
+    final u = r['url'] as String;
+    final m = r['model'] as String;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('baseUrl', u);
+    await p.setString('model', m);
+    setState(() {
+      baseUrl = u;
+      model = m;
+      apiKey = p.getString('apiKey|$u') ?? '';
+    });
+  }
+
+  Widget _modelChip() {
+    var n = model.split('/').last;
+    if (n.length > 18) n = n.substring(0, 17) + '…';
+    return InkWell(
+      borderRadius: BorderRadius.circular(17),
+      onTap: busy ? null : _pickModel,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        decoration: BoxDecoration(
+          color: kBg,
+          borderRadius: BorderRadius.circular(17),
+          border: Border.all(color: kLine),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.auto_awesome_rounded, size: 15, color: _ac),
+          SizedBox(width: 6),
+          Text(n,
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: 12.5, fontWeight: FontWeight.w600, color: kMuted)),
+          Icon(Icons.keyboard_arrow_up_rounded, size: 16, color: kFaint),
+        ]),
+      ),
+    );
+  }
+
+  Widget _drawerLabel(String t) => Padding(
+        padding: EdgeInsets.fromLTRB(12, 14, 12, 6),
+        child: Text(t,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: kFaint)),
+      );
+
+  Widget _chatTile(Chat c, {double indent = 0}) {
+    final sel = c == cur;
+    return Padding(
+      padding: EdgeInsets.only(left: indent, bottom: 2),
+      child: Material(
+        color: sel ? kSurface2 : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            Navigator.pop(context);
+            _openChat(c);
+          },
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 0, 0),
+            child: Row(children: [
+              Icon(Icons.chat_bubble_outline_rounded,
+                  size: 16, color: sel ? _ac : kFaint),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(c.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: sel ? FontWeight.w700 : FontWeight.w400)),
+              ),
+              PopupMenuButton<String>(
+                color: kSurface2,
+                icon: Icon(Icons.more_vert_rounded, size: 18, color: kMuted),
+                onSelected: (v) {
+                  if (v == 'rename') _renameChat(c);
+                  if (v == 'move') _moveChat(c);
+                  if (v == 'del') _deleteChat(c);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                      value: 'rename',
+                      child: _MenuRow(Icons.edit_outlined, 'Naam badlo')),
+                  PopupMenuItem(
+                      value: 'move',
+                      child: _MenuRow(Icons.folder_open_rounded, 'Project me rakho')),
+                  PopupMenuItem(
+                      value: 'del',
+                      child: _MenuRow(Icons.delete_outline_rounded, 'Delete')),
+                ],
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _projectBlock(Project pr) {
+    final cs = chats
+        .where((c) => c.projectId == pr.id && (c.msgs.isNotEmpty || c == cur))
+        .toList();
+    cs.sort((a, b) => b.updated.compareTo(a.updated));
+    final open = _openProj.contains(pr.id);
+    return [
+      InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setState(() {
+          if (open) {
+            _openProj.remove(pr.id);
+          } else {
+            _openProj.add(pr.id);
+          }
+        }),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(10, 0, 0, 0),
+          child: Row(children: [
+            Icon(open ? Icons.folder_open_rounded : Icons.folder_rounded,
+                size: 20, color: kCode),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(pr.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+            Text('${cs.length}', style: TextStyle(fontSize: 12, color: kFaint)),
+            PopupMenuButton<String>(
+              color: kSurface2,
+              icon: Icon(Icons.more_vert_rounded, size: 18, color: kMuted),
+              onSelected: (v) {
+                if (v == 'new') {
+                  Navigator.pop(context);
+                  _newChat(projectId: pr.id);
+                }
+                if (v == 'edit') _projectDialog(edit: pr);
+                if (v == 'del') _deleteProject(pr);
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                    value: 'new',
+                    child: _MenuRow(Icons.add_comment_outlined, 'Is project me nayi chat')),
+                PopupMenuItem(
+                    value: 'edit',
+                    child: _MenuRow(Icons.tune_rounded, 'Naam / rules badlo')),
+                PopupMenuItem(
+                    value: 'del',
+                    child: _MenuRow(Icons.delete_outline_rounded, 'Project delete')),
+              ],
+            ),
+          ]),
+        ),
+      ),
+      if (open) ...[
+        for (final c in cs) _chatTile(c, indent: 18),
+        Padding(
+          padding: EdgeInsets.only(left: 22, bottom: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                _newChat(projectId: pr.id);
+              },
+              icon: Icon(Icons.add_rounded, size: 18),
+              label: Text('Is project me nayi chat'),
+            ),
+          ),
+        ),
+      ],
+    ];
+  }
+
+  Widget _drawer() {
+    final free = chats
+        .where((c) => c.projectId == null && (c.msgs.isNotEmpty || c == cur))
+        .toList();
+    free.sort((a, b) => b.updated.compareTo(a.updated));
+    return Drawer(
+      backgroundColor: kBg,
+      child: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(18, 18, 18, 4),
+            child: Text('master',
+                style: _font(
+                    'Bricolage Grotesque',
+                    TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.8))),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _newChat();
+                  },
+                  icon: Icon(Icons.add_rounded),
+                  label: Text('Nayi chat'),
+                ),
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _projectDialog();
+                  },
+                  icon: Icon(Icons.create_new_folder_outlined, size: 20),
+                  label: Text('Project'),
+                ),
+              ),
+            ]),
+          ),
+          Divider(height: 1, color: kLine),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(8, 4, 8, 24),
+              children: [
+                _drawerLabel('PROJECTS'),
+                if (projects.isEmpty)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    child: Text(
+                        'Project banao aur uski kai chats ek jagah rakho. Nayi chat purani chats ka kaam yaad rakhegi.',
+                        style: TextStyle(fontSize: 13, color: kFaint, height: 1.45)),
+                  ),
+                for (final pr in projects) ..._projectBlock(pr),
+                _drawerLabel('CHATS'),
+                for (final c in free) _chatTile(c),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Color get _ac => coding ? kCode : kChat;
   bool _focused = false;
 
@@ -508,6 +1138,7 @@ class _ChatScreenState extends State<ChatScreen> {
       data: t.copyWith(colorScheme: t.colorScheme.copyWith(primary: _ac)),
       child: Scaffold(
         backgroundColor: kBg,
+        drawer: _drawer(),
         appBar: _appBar(),
         body: Column(children: [
           Expanded(
@@ -562,6 +1193,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   String _status() {
+    final pr = _projOf(cur.projectId);
+    final st = _status0();
+    return pr == null ? st : '📁 ${pr.name} · $st';
+  }
+
+  String _status0() {
     if (apiKey.isEmpty) return 'API key abhi nahi daali';
     final prov = providers.entries
         .firstWhere((e) => e.value[0] == baseUrl,
@@ -615,9 +1252,9 @@ class _ChatScreenState extends State<ChatScreen> {
           onPressed: _toggleTheme,
         ),
         IconButton(
-          tooltip: 'Chat saaf karo',
+          tooltip: 'Nayi chat',
           icon: Icon(Icons.add_comment_outlined, size: 22),
-          onPressed: busy ? null : _clear,
+          onPressed: busy ? null : () => _newChat(projectId: cur.projectId),
         ),
         PopupMenuButton<String>(
           tooltip: 'Menu',
@@ -631,6 +1268,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (v == 'settings') _settings();
             if (v == 'github') _githubSettings(context);
             if (v == 'tavily') _tavilyKeyDialog(context);
+            if (v == 'clear') _clear();
           },
           itemBuilder: (_) => [
             PopupMenuItem(
@@ -642,6 +1280,10 @@ class _ChatScreenState extends State<ChatScreen> {
             PopupMenuItem(
                 value: 'tavily',
                 child: _MenuRow(Icons.travel_explore_rounded, 'Web search key')),
+            PopupMenuItem(
+                value: 'clear',
+                enabled: !busy,
+                child: _MenuRow(Icons.delete_sweep_outlined, 'Is chat ke messages saaf karo')),
           ],
         ),
         SizedBox(width: 6),
@@ -854,7 +1496,16 @@ class _ChatScreenState extends State<ChatScreen> {
                       _seg('Web', Icons.travel_explore_rounded, web, kChat,
                           _toggleWebSearch),
                     ],
-                    Spacer(),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: 8, right: 8),
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown, child: _modelChip()),
+                        ),
+                      ),
+                    ),
                     _sendButton(),
                   ]),
                 ]),
@@ -1950,6 +2601,338 @@ class _PreviewScreenState extends State<PreviewScreen> {
               )
             : WebViewWidget(controller: _c),
       ),
+    );
+  }
+}
+
+String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+class Chat {
+  final String id;
+  String title;
+  String? projectId;
+  List<Msg> msgs;
+  int updated;
+  String summary;
+  int sumCount;
+  Chat(this.id,
+      {this.title = 'Nayi chat',
+      this.projectId,
+      List<Msg>? msgs,
+      this.updated = 0,
+      this.summary = '',
+      this.sumCount = 0})
+      : msgs = msgs ?? <Msg>[];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'projectId': projectId,
+        'updated': updated,
+        'summary': summary,
+        'sumCount': sumCount,
+        'msgs': msgs.map((m) => {'role': m.role, 'text': m.text}).toList(),
+      };
+
+  factory Chat.fromJson(Map<String, dynamic> j) => Chat(
+        (j['id'] ?? _newId()).toString(),
+        title: (j['title'] ?? 'Nayi chat').toString(),
+        projectId: j['projectId']?.toString(),
+        updated: (j['updated'] ?? 0) as int,
+        summary: (j['summary'] ?? '').toString(),
+        sumCount: (j['sumCount'] ?? 0) as int,
+        msgs: ((j['msgs'] ?? []) as List)
+            .map((e) => Msg(e['role'].toString(), e['text'].toString()))
+            .toList(),
+      );
+}
+
+class Project {
+  final String id;
+  String name;
+  String notes;
+  Project(this.id, this.name, {this.notes = ''});
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'notes': notes};
+
+  factory Project.fromJson(Map<String, dynamic> j) => Project(
+        (j['id'] ?? _newId()).toString(),
+        (j['name'] ?? 'Project').toString(),
+        notes: (j['notes'] ?? '').toString(),
+      );
+}
+
+String _provName(String url) {
+  for (final e in providers.entries) {
+    if (e.key != 'Custom' && e.value[0] == url) return e.key;
+  }
+  try {
+    final h = Uri.parse(url).host;
+    return h.isEmpty ? url : h;
+  } catch (_) {
+    return url;
+  }
+}
+
+Future<List<String>> _fetchModels(String url, String key) async {
+  final u = url.replaceAll(RegExp(r'/+$'), '');
+  final res = await http
+      .get(Uri.parse('$u/models'), headers: {'Authorization': 'Bearer $key'})
+      .timeout(Duration(seconds: 20));
+  if (res.statusCode != 200) throw 'Error ${res.statusCode}';
+  final j = jsonDecode(utf8.decode(res.bodyBytes));
+  final raw = (j is Map ? (j['data'] ?? j['models'] ?? []) : j) as List;
+  final ids = <String>{};
+  for (final e in raw) {
+    var s = (e is Map ? (e['id'] ?? e['name'] ?? '') : e).toString();
+    s = s.replaceFirst(RegExp(r'^models/'), '');
+    if (s.isNotEmpty) ids.add(s);
+  }
+  final out = ids.toList();
+  out.sort();
+  return out;
+}
+
+class ModelPicker extends StatefulWidget {
+  final String curUrl;
+  final String curModel;
+  ModelPicker(this.curUrl, this.curModel);
+  @override
+  State<ModelPicker> createState() => _ModelPickerState();
+}
+
+class _ModelPickerState extends State<ModelPicker> {
+  final urls = <String>[];
+  final models = <String, List<String>>{};
+  final loading = <String>{};
+  final errors = <String, String>{};
+  final q = TextEditingController();
+  bool ready = false;
+  SharedPreferences? prefs;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final p = await SharedPreferences.getInstance();
+    prefs = p;
+    final found = <String>[];
+    for (final k in p.getKeys()) {
+      if (!k.startsWith('apiKey|')) continue;
+      final u = k.substring(7);
+      if (u.isNotEmpty && (p.getString(k) ?? '').isNotEmpty) found.add(u);
+    }
+    final order = providers.values.map((v) => v[0]).toList();
+    found.sort((a, b) {
+      if (a == widget.curUrl) return -1;
+      if (b == widget.curUrl) return 1;
+      final ia = order.indexOf(a);
+      final ib = order.indexOf(b);
+      return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
+    });
+    if (!mounted) return;
+    setState(() {
+      urls.addAll(found);
+      for (final u in found) {
+        final custom = List<String>.from(p.getStringList('customModels|$u') ?? <String>[]);
+        final cached = List<String>.from(p.getStringList('models|$u') ?? <String>[]);
+        models[u] = [...custom, ...cached.where((m) => !custom.contains(m))];
+      }
+      ready = true;
+    });
+    for (final u in found) {
+      _refresh(u);
+    }
+  }
+
+  Future<void> _refresh(String u) async {
+    final p = prefs;
+    if (p == null) return;
+    final key = p.getString('apiKey|$u') ?? '';
+    setState(() {
+      loading.add(u);
+      errors.remove(u);
+    });
+    try {
+      final ids = await _fetchModels(u, key);
+      await p.setStringList('models|$u', ids);
+      final custom = List<String>.from(p.getStringList('customModels|$u') ?? <String>[]);
+      if (!mounted) return;
+      setState(() {
+        models[u] = [...custom, ...ids.where((m) => !custom.contains(m))];
+      });
+    } catch (e) {
+      if (mounted) setState(() => errors[u] = '$e');
+    }
+    if (mounted) setState(() => loading.remove(u));
+  }
+
+  Future<void> _addModel(String u) async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Model naam add karo'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: InputDecoration(
+              labelText: 'Model ID', hintText: 'jaise deepseek-ai/deepseek-v3.1'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Add')),
+        ],
+      ),
+    );
+    final name = c.text.trim();
+    final p = prefs;
+    if (ok != true || name.isEmpty || p == null) return;
+    final custom = List<String>.from(p.getStringList('customModels|$u') ?? <String>[]);
+    if (!custom.contains(name)) custom.insert(0, name);
+    await p.setStringList('customModels|$u', custom);
+    if (mounted) Navigator.pop(context, {'url': u, 'model': name});
+  }
+
+  Widget _header(String u, int count) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 14, 8, 2),
+        child: Row(children: [
+          Text(_provName(u).toUpperCase(),
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                  color: kCode)),
+          SizedBox(width: 8),
+          Text('$count model', style: TextStyle(fontSize: 12, color: kFaint)),
+          Spacer(),
+          if (loading.contains(u))
+            Padding(
+              padding: EdgeInsets.all(12),
+              child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: kMuted)),
+            )
+          else
+            IconButton(
+              tooltip: 'List refresh karo',
+              icon: Icon(Icons.refresh_rounded, size: 20, color: kMuted),
+              onPressed: () => _refresh(u),
+            ),
+          IconButton(
+            tooltip: 'Model naam khud add karo',
+            icon: Icon(Icons.add_rounded, size: 22, color: kMuted),
+            onPressed: () => _addModel(u),
+          ),
+        ]),
+      );
+
+  Widget _tile(String u, String m) {
+    final sel = u == widget.curUrl && m == widget.curModel;
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.symmetric(horizontal: 18),
+      title: Text(m,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
+              color: sel ? kCode : kText)),
+      trailing: sel ? Icon(Icons.check_rounded, color: kCode, size: 20) : null,
+      onTap: () => Navigator.pop(context, {'url': u, 'model': m}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = q.text.trim().toLowerCase();
+    final items = <Widget>[];
+    for (final u in urls) {
+      final list = List<String>.from(models[u] ?? <String>[]);
+      if (u == widget.curUrl && !list.contains(widget.curModel)) {
+        list.insert(0, widget.curModel);
+      }
+      final shown = query.isEmpty
+          ? list
+          : list.where((m) => m.toLowerCase().contains(query)).toList();
+      items.add(_header(u, list.length));
+      if (errors[u] != null) {
+        items.add(Padding(
+          padding: EdgeInsets.fromLTRB(18, 2, 18, 6),
+          child: Text(
+              'List nahi mili (${errors[u]}). Upar + se model ka naam khud add kar sakte ho.',
+              style: TextStyle(fontSize: 12.5, color: kWarn, height: 1.4)),
+        ));
+      }
+      for (final m in shown) {
+        items.add(_tile(u, m));
+      }
+    }
+    return SafeArea(
+      child: Column(children: [
+        Container(
+          width: 38,
+          height: 4,
+          margin: EdgeInsets.only(top: 10, bottom: 12),
+          decoration: BoxDecoration(
+              color: kLine, borderRadius: BorderRadius.circular(4)),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18),
+          child: Row(children: [
+            Text('Model chuno',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(14, 10, 14, 0),
+          child: TextField(
+            controller: q,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Model dhoondho (deepseek, gemini...)',
+              prefixIcon: Icon(Icons.search_rounded, size: 20),
+              isDense: true,
+              filled: true,
+              fillColor: kBg,
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: kLine)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: kLine)),
+            ),
+          ),
+        ),
+        Expanded(
+          child: !ready
+              ? Center(child: CircularProgressIndicator(color: kMuted))
+              : urls.isEmpty
+                  ? Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                                'Abhi koi API key save nahi hai. Pehle AI settings me provider ki key daalo, phir uske saare models yahan dikhenge.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: kMuted, height: 1.5)),
+                            SizedBox(height: 14),
+                            FilledButton(
+                                onPressed: () =>
+                                    Navigator.pop(context, {'settings': true}),
+                                child: Text('AI settings kholo')),
+                          ]),
+                    )
+                  : ListView(
+                      padding: EdgeInsets.only(bottom: 24), children: items),
+        ),
+      ]),
     );
   }
 }
