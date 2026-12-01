@@ -2708,6 +2708,7 @@ class _ModelPickerState extends State<ModelPicker> {
   final errors = <String, String>{};
   final q = TextEditingController();
   bool ready = false;
+  bool freeOnly = false;
   SharedPreferences? prefs;
 
   @override
@@ -2719,6 +2720,7 @@ class _ModelPickerState extends State<ModelPicker> {
   Future<void> _init() async {
     final p = await SharedPreferences.getInstance();
     prefs = p;
+    freeOnly = p.getBool('freeOnly') ?? false;
     final found = <String>[];
     for (final k in p.getKeys()) {
       if (!k.startsWith('apiKey|')) continue;
@@ -2739,13 +2741,40 @@ class _ModelPickerState extends State<ModelPicker> {
       for (final u in found) {
         final custom = List<String>.from(p.getStringList('customModels|$u') ?? <String>[]);
         final cached = List<String>.from(p.getStringList('models|$u') ?? <String>[]);
-        models[u] = [...custom, ...cached.where((m) => !custom.contains(m))];
+        models[u] = [...custom, ..._vis(u, cached.where((m) => !custom.contains(m)).toList())];
       }
       ready = true;
     });
     for (final u in found) {
       _refresh(u);
     }
+  }
+
+  bool _isFree(String u, String m) {
+    if (!freeOnly) return true;
+    final l = m.toLowerCase();
+    if (u.contains('generativelanguage')) {
+      if (l.contains('preview') || l.contains('image') || l.contains('tts') || l.contains('live')) return false;
+      return l.contains('flash') || l.contains('gemma');
+    }
+    if (u.contains('openrouter')) return l.endsWith(':free');
+    return true;
+  }
+
+  List<String> _vis(String u, List<String> all) => all.where((m) => _isFree(u, m)).toList();
+
+  Future<void> _toggleFree() async {
+    final p = prefs;
+    final nv = !freeOnly;
+    if (p != null) await p.setBool('freeOnly', nv);
+    setState(() {
+      freeOnly = nv;
+      for (final u in urls) {
+        final custom = List<String>.from(p?.getStringList('customModels|$u') ?? <String>[]);
+        final cached = List<String>.from(p?.getStringList('models|$u') ?? <String>[]);
+        models[u] = [...custom, ..._vis(u, cached.where((m) => !custom.contains(m)).toList())];
+      }
+    });
   }
 
   Future<void> _refresh(String u) async {
@@ -2762,7 +2791,7 @@ class _ModelPickerState extends State<ModelPicker> {
       final custom = List<String>.from(p.getStringList('customModels|$u') ?? <String>[]);
       if (!mounted) return;
       setState(() {
-        models[u] = [...custom, ...ids.where((m) => !custom.contains(m))];
+        models[u] = [...custom, ..._vis(u, ids.where((m) => !custom.contains(m)).toList())];
       });
     } catch (e) {
       if (mounted) setState(() => errors[u] = '$e');
@@ -2809,6 +2838,11 @@ class _ModelPickerState extends State<ModelPicker> {
           SizedBox(width: 8),
           Text('$count model', style: TextStyle(fontSize: 12, color: kFaint)),
           Spacer(),
+          TextButton(
+            onPressed: _toggleFree,
+            child: Text(freeOnly ? '🆓 ON' : '🆓',
+                style: TextStyle(fontSize: 12, color: freeOnly ? kCode : kMuted)),
+          ),
           if (loading.contains(u))
             Padding(
               padding: EdgeInsets.all(12),
