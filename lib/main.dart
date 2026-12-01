@@ -31,12 +31,8 @@ TextStyle get _mono => _font('JetBrains Mono',
 
 ThemeData _theme() {
   final base = ThemeData.dark(useMaterial3: true);
-  var tt = base.textTheme;
-  try {
-    tt = GoogleFonts.getTextTheme('Figtree', base.textTheme);
-  } catch (_) {}
   return base.copyWith(
-    textTheme: tt.apply(bodyColor: kText, displayColor: kText),
+    textTheme: base.textTheme.apply(bodyColor: kText, displayColor: kText),
     scaffoldBackgroundColor: kBg,
     colorScheme: const ColorScheme.dark(
       primary: kChat,
@@ -585,7 +581,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             child: SelectableText(m.text,
-                style: const TextStyle(fontSize: 15.5, height: 1.45)),
+                style: _font('Figtree', const TextStyle(fontSize: 15.5, height: 1.45))),
           ),
         ),
       );
@@ -739,7 +735,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       maxLines: 6,
                       cursorColor: _ac,
                       textCapitalization: TextCapitalization.sentences,
-                      style: const TextStyle(fontSize: 16, height: 1.4),
+                      style: _font('Figtree', const TextStyle(fontSize: 16, height: 1.4)),
                       decoration: InputDecoration(
                         hintText: coding ? 'Kya banana hai?' : 'Kuch bhi poocho',
                         hintStyle:
@@ -1072,7 +1068,7 @@ class MsgView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: SelectableText.rich(TextSpan(
                 children: _md(t),
-                style: const TextStyle(fontSize: 15.5, height: 1.55))),
+                style: _font('Figtree', const TextStyle(fontSize: 15.5, height: 1.55)))),
           ));
         }
         if (run != null) out.add(_RunChip(run));
