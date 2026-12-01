@@ -6,17 +6,70 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
-const kBg = Color(0xFF14161B);
-const kSurface = Color(0xFF1B1E25);
-const kSurface2 = Color(0xFF242833);
-const kLine = Color(0xFF2E333F);
-const kText = Color(0xFFEAECF1);
-const kMuted = Color(0xFF9BA2B0);
-const kFaint = Color(0xFF6B7282);
-const kChat = Color(0xFFA899FF);
-const kCode = Color(0xFF63E6B9);
-const kWarn = Color(0xFFFF9B8A);
+final ValueNotifier<bool> darkMode = ValueNotifier<bool>(true);
+
+Color kBg = Color(0xFF14161B);
+Color kSurface = Color(0xFF1B1E25);
+Color kSurface2 = Color(0xFF242833);
+Color kLine = Color(0xFF2E333F);
+Color kText = Color(0xFFEAECF1);
+Color kMuted = Color(0xFF9BA2B0);
+Color kFaint = Color(0xFF6B7282);
+Color kChat = Color(0xFFA899FF);
+Color kCode = Color(0xFF63E6B9);
+Color kWarn = Color(0xFFFF9B8A);
+Color kCodeBg = Color(0xFF101217);
+Color kMono = Color(0xFFD9DCE5);
+Color kInline = Color(0xFFE9E2FF);
+Color kSynCom = Color(0xFF6C7384);
+Color kSynStr = Color(0xFF9BE3B8);
+Color kSynNum = Color(0xFFF2B880);
+Color kSynKw = Color(0xFFC0B2FF);
+Color kSynFn = Color(0xFF7CC4FF);
+
+void _applyPalette(bool dark) {
+  if (dark) {
+    kBg = Color(0xFF14161B);
+    kSurface = Color(0xFF1B1E25);
+    kSurface2 = Color(0xFF242833);
+    kLine = Color(0xFF2E333F);
+    kText = Color(0xFFEAECF1);
+    kMuted = Color(0xFF9BA2B0);
+    kFaint = Color(0xFF6B7282);
+    kChat = Color(0xFFA899FF);
+    kCode = Color(0xFF63E6B9);
+    kWarn = Color(0xFFFF9B8A);
+    kCodeBg = Color(0xFF101217);
+    kMono = Color(0xFFD9DCE5);
+    kInline = Color(0xFFE9E2FF);
+    kSynCom = Color(0xFF6C7384);
+    kSynStr = Color(0xFF9BE3B8);
+    kSynNum = Color(0xFFF2B880);
+    kSynKw = Color(0xFFC0B2FF);
+    kSynFn = Color(0xFF7CC4FF);
+  } else {
+    kBg = Color(0xFFFFFFFF);
+    kSurface = Color(0xFFF5F6F9);
+    kSurface2 = Color(0xFFECEEF3);
+    kLine = Color(0xFFE0E3EA);
+    kText = Color(0xFF1A1D23);
+    kMuted = Color(0xFF5E6675);
+    kFaint = Color(0xFF8A92A0);
+    kChat = Color(0xFF6D5BD0);
+    kCode = Color(0xFF0E9F74);
+    kWarn = Color(0xFFD9503F);
+    kCodeBg = Color(0xFFFAFBFC);
+    kMono = Color(0xFF24292F);
+    kInline = Color(0xFF5B3FC4);
+    kSynCom = Color(0xFF8A92A0);
+    kSynStr = Color(0xFF1A8F5A);
+    kSynNum = Color(0xFFC2610F);
+    kSynKw = Color(0xFF6D4AD6);
+    kSynFn = Color(0xFF1F6FB8);
+  }
+}
 
 TextStyle _font(String family, TextStyle base) {
   try {
@@ -27,43 +80,67 @@ TextStyle _font(String family, TextStyle base) {
 }
 
 TextStyle get _mono => _font('JetBrains Mono',
-    const TextStyle(fontSize: 13, height: 1.5, color: Color(0xFFD9DCE5)));
+    TextStyle(fontSize: 13, height: 1.5, color: kMono));
 
-ThemeData _theme() {
-  final base = ThemeData.dark(useMaterial3: true);
+ThemeData _theme(bool dark) {
+  final base = dark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
   return base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: kText, displayColor: kText),
     scaffoldBackgroundColor: kBg,
-    colorScheme: const ColorScheme.dark(
-      primary: kChat,
-      secondary: kCode,
-      surface: kSurface,
-      onSurface: kText,
-      surfaceContainerHigh: kSurface2,
-    ),
-    appBarTheme: const AppBarTheme(
+    colorScheme: dark
+        ? ColorScheme.dark(
+            primary: kChat,
+            secondary: kCode,
+            surface: kSurface,
+            onSurface: kText,
+            surfaceContainerHigh: kSurface2,
+          )
+        : ColorScheme.light(
+            primary: kChat,
+            secondary: kCode,
+            surface: kSurface,
+            onSurface: kText,
+            surfaceContainerHigh: kSurface2,
+          ),
+    appBarTheme: AppBarTheme(
       backgroundColor: kBg,
+      foregroundColor: kText,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
+      systemOverlayStyle:
+          dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: kSurface2,
-      contentTextStyle: const TextStyle(color: kText, fontSize: 14),
+      contentTextStyle: TextStyle(color: kText, fontSize: 14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: kLine),
+        side: BorderSide(color: kLine),
       ),
     ),
   );
 }
 
-void main() => runApp(MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: _theme(),
-      home: ChatScreen(),
-    ));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final p = await SharedPreferences.getInstance();
+    darkMode.value = p.getBool('dark') ?? true;
+  } catch (_) {}
+  runApp(ValueListenableBuilder<bool>(
+    valueListenable: darkMode,
+    builder: (_, dark, __) {
+      _applyPalette(dark);
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: _theme(dark),
+        home: ChatScreen(),
+      );
+    },
+  ));
+}
 
 class Msg {
   final String role;
@@ -80,7 +157,10 @@ const codingPrompt =
     'Use only relative paths and include every needed file (README, requirements, etc). '
     'If the program can be run to test it, finish your reply with a last line RUN: followed by the command '
     '(python or node only), for example RUN: python main.py. Choose a command that finishes by itself '
-    'and never waits for keyboard input.';
+    'and never waits for keyboard input. '
+    'When the user wants a calculator, game, web page, UI or any app that should be seen, '
+    'build it as ONE self-contained index.html (CSS and JavaScript inline, no external files) '
+    'so it can be opened with the Play button in the app, and do not add a RUN: line for it.';
 const reviewPrompt =
     'You are a strict senior code reviewer. Check the code for bugs, syntax errors, '
     'missing imports, wrong logic and edge cases against the request. '
@@ -89,7 +169,7 @@ const reviewPrompt =
     'and a one-line list of what you fixed. '
     'If the code uses FILE: lines before code blocks, keep a FILE: line before every corrected file.';
 
-const Map<String, List<String>> providers = {
+Map<String, List<String>> providers = {
   'Groq': ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b'],
   'OpenRouter': ['https://openrouter.ai/api/v1', 'openai/gpt-oss-120b:free'],
   'OpenAI': ['https://api.openai.com/v1', 'gpt-4o-mini'],
@@ -165,7 +245,7 @@ class _ChatScreenState extends State<ChatScreen> {
     var out = '';
     await for (final line in res.stream
         .transform(utf8.decoder)
-        .transform(const LineSplitter())) {
+        .transform(LineSplitter())) {
       if (_stop) throw 'STOP';
       if (!line.startsWith('data: ')) continue;
       final d = line.substring(6).trim();
@@ -410,6 +490,14 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Future<void> _toggleTheme() async {
+    darkMode.value = !darkMode.value;
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('dark', darkMode.value);
+    } catch (_) {}
+  }
+
   Color get _ac => coding ? kCode : kChat;
   bool _focused = false;
 
@@ -430,7 +518,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       onNotification: _onScroll,
                       child: ListView.builder(
                         controller: sc,
-                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                        padding: EdgeInsets.fromLTRB(18, 8, 18, 24),
                         itemCount: msgs.length,
                         itemBuilder: (_, i) => _message(i),
                       ),
@@ -441,14 +529,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   bottom: 12,
                   child: Material(
                     color: kSurface2,
-                    shape: const CircleBorder(side: BorderSide(color: kLine)),
+                    shape: CircleBorder(side: BorderSide(color: kLine)),
                     child: InkWell(
-                      customBorder: const CircleBorder(),
+                      customBorder: CircleBorder(),
                       onTap: () {
                         _down(force: true);
                         setState(() {});
                       },
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.all(10),
                         child: Icon(Icons.keyboard_arrow_down_rounded,
                             size: 22, color: kText),
@@ -495,31 +583,40 @@ class _ChatScreenState extends State<ChatScreen> {
             Text('master',
                 style: _font(
                     'Bricolage Grotesque',
-                    const TextStyle(
+                    TextStyle(
                         fontSize: 25,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -.8,
                         height: 1.0))),
-            const SizedBox(width: 7),
+            SizedBox(width: 7),
             AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
+              duration: Duration(milliseconds: 250),
               width: 8,
               height: 8,
-              margin: const EdgeInsets.only(top: 6),
+              margin: EdgeInsets.only(top: 6),
               decoration: BoxDecoration(color: _ac, shape: BoxShape.circle),
             ),
           ]),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Text(_status(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: kMuted, height: 1.1)),
+              style: TextStyle(fontSize: 12, color: kMuted, height: 1.1)),
         ],
       ),
       actions: [
         IconButton(
+          tooltip: darkMode.value ? 'Light theme' : 'Dark theme',
+          icon: Icon(
+              darkMode.value
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
+              size: 22),
+          onPressed: _toggleTheme,
+        ),
+        IconButton(
           tooltip: 'Chat saaf karo',
-          icon: const Icon(Icons.add_comment_outlined, size: 22),
+          icon: Icon(Icons.add_comment_outlined, size: 22),
           onPressed: busy ? null : _clear,
         ),
         PopupMenuButton<String>(
@@ -527,15 +624,15 @@ class _ChatScreenState extends State<ChatScreen> {
           color: kSurface2,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: kLine),
+            side: BorderSide(color: kLine),
           ),
-          icon: const Icon(Icons.more_horiz_rounded),
+          icon: Icon(Icons.more_horiz_rounded),
           onSelected: (v) {
             if (v == 'settings') _settings();
             if (v == 'github') _githubSettings(context);
             if (v == 'tavily') _tavilyKeyDialog(context);
           },
-          itemBuilder: (_) => const [
+          itemBuilder: (_) => [
             PopupMenuItem(
                 value: 'settings',
                 child: _MenuRow(Icons.tune_rounded, 'AI settings')),
@@ -547,10 +644,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: _MenuRow(Icons.travel_explore_rounded, 'Web search key')),
           ],
         ),
-        const SizedBox(width: 6),
+        SizedBox(width: 6),
       ],
       bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(1),
+        preferredSize: Size.fromHeight(1),
         child: Container(height: 1, color: kLine),
       ),
     );
@@ -563,17 +660,17 @@ class _ChatScreenState extends State<ChatScreen> {
     final streaming = busy && last && !me;
     if (me) {
       return Padding(
-        padding: const EdgeInsets.only(top: 14, bottom: 6),
+        padding: EdgeInsets.only(top: 14, bottom: 6),
         child: Align(
           alignment: Alignment.centerRight,
           child: Container(
             constraints: BoxConstraints(
                 maxWidth: MediaQuery.of(context).size.width * .8),
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+            padding: EdgeInsets.symmetric(horizontal: 15, vertical: 11),
             decoration: BoxDecoration(
               color: kSurface2,
               border: Border.all(color: kLine),
-              borderRadius: const BorderRadius.only(
+              borderRadius: BorderRadius.only(
                 topLeft: Radius.circular(18),
                 topRight: Radius.circular(18),
                 bottomLeft: Radius.circular(18),
@@ -581,16 +678,16 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             child: SelectableText(m.text,
-                style: _font('Figtree', const TextStyle(fontSize: 15.5, height: 1.45))),
+                style: _font('Figtree', TextStyle(fontSize: 15.5, height: 1.45))),
           ),
         ),
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 14),
+      padding: EdgeInsets.only(top: 10, bottom: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (m.text.isEmpty)
-          (busy && last ? const _Dots() : const SizedBox.shrink())
+          (busy && last ? _Dots() : SizedBox.shrink())
         else
           MsgView(m.text, streaming: streaming, accent: _ac),
         if (m.text.isNotEmpty && !streaming) ...[
@@ -619,34 +716,34 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _welcome() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 34, 22, 24),
+      padding: EdgeInsets.fromLTRB(22, 34, 22, 24),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
+          constraints: BoxConstraints(maxWidth: 560),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Aaj kya\nbanayein?',
                 style: _font(
                     'Bricolage Grotesque',
-                    const TextStyle(
+                    TextStyle(
                         fontSize: 46,
                         height: 1.02,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -1.8))),
-            const SizedBox(height: 14),
-            const Text('Poochho, code likhwao, ya poora project chalwa ke dekho.',
+            SizedBox(height: 14),
+            Text('Poochho, code likhwao, ya poora project chalwa ke dekho.',
                 style: TextStyle(fontSize: 16, height: 1.5, color: kMuted)),
             if (apiKey.isEmpty) ...[
-              const SizedBox(height: 18),
+              SizedBox(height: 18),
               InkWell(
                 onTap: _settings,
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     border: Border.all(color: kWarn),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Row(children: [
+                  child: Row(children: [
                     Icon(Icons.key_rounded, size: 18, color: kWarn),
                     SizedBox(width: 10),
                     Expanded(
@@ -657,11 +754,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 32),
+            SizedBox(height: 32),
             _section('Code likhwao', kCode),
             _prompt('Calculator banao aur chalake dikhao', true),
             _prompt('Todo app ka project banao, 3 files me', true),
-            const SizedBox(height: 26),
+            SizedBox(height: 26),
             _section('Seekho aur poochho', kChat),
             _prompt('Python me decorators simple samjhao', false),
             _prompt('Mere liye 7 din ka study plan banao', false),
@@ -672,15 +769,15 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _section(String label, Color c) => Padding(
-        padding: const EdgeInsets.only(bottom: 4),
+        padding: EdgeInsets.only(bottom: 4),
         child: Row(children: [
           Container(
               width: 8,
               height: 8,
               decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           Text(label,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 13.5, fontWeight: FontWeight.w600, color: kMuted)),
         ]),
       );
@@ -692,33 +789,33 @@ class _ChatScreenState extends State<ChatScreen> {
           ctrl.selection = TextSelection.collapsed(offset: text.length);
         }),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: const BoxDecoration(
+          padding: EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: kLine))),
           child: Row(children: [
             Expanded(
                 child: Text(text,
-                    style: const TextStyle(fontSize: 15.5, height: 1.35))),
-            const SizedBox(width: 10),
-            const Icon(Icons.north_east_rounded, size: 17, color: kFaint),
+                    style: TextStyle(fontSize: 15.5, height: 1.35))),
+            SizedBox(width: 10),
+            Icon(Icons.north_east_rounded, size: 17, color: kFaint),
           ]),
         ),
       );
 
   Widget _composer() {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
           color: kBg, border: Border(top: BorderSide(color: kLine))),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          padding: EdgeInsets.fromLTRB(14, 10, 14, 10),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
+              constraints: BoxConstraints(maxWidth: 760),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.fromLTRB(14, 4, 8, 8),
+                duration: Duration(milliseconds: 160),
+                padding: EdgeInsets.fromLTRB(14, 4, 8, 8),
                 decoration: BoxDecoration(
                   color: kSurface,
                   borderRadius: BorderRadius.circular(20),
@@ -735,29 +832,29 @@ class _ChatScreenState extends State<ChatScreen> {
                       maxLines: 6,
                       cursorColor: _ac,
                       textCapitalization: TextCapitalization.sentences,
-                      style: _font('Figtree', const TextStyle(fontSize: 16, height: 1.4)),
+                      style: _font('Figtree', TextStyle(fontSize: 16, height: 1.4)),
                       decoration: InputDecoration(
                         hintText: coding ? 'Kya banana hai?' : 'Kuch bhi poocho',
                         hintStyle:
-                            const TextStyle(color: kFaint, fontSize: 15.5),
+                            TextStyle(color: kFaint, fontSize: 15.5),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
                         filled: false,
                         isDense: true,
                         contentPadding:
-                            const EdgeInsets.fromLTRB(2, 12, 2, 10),
+                            EdgeInsets.fromLTRB(2, 12, 2, 10),
                       ),
                     ),
                   ),
                   Row(children: [
                     _modeSwitch(),
                     if (!coding) ...[
-                      const SizedBox(width: 8),
+                      SizedBox(width: 8),
                       _seg('Web', Icons.travel_explore_rounded, web, kChat,
                           _toggleWebSearch),
                     ],
-                    const Spacer(),
+                    Spacer(),
                     _sendButton(),
                   ]),
                 ]),
@@ -770,7 +867,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _modeSwitch() => Container(
-        padding: const EdgeInsets.all(3),
+        padding: EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: kBg,
           borderRadius: BorderRadius.circular(17),
@@ -790,15 +887,15 @@ class _ChatScreenState extends State<ChatScreen> {
         behavior: HitTestBehavior.opaque,
         onTap: tap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          duration: Duration(milliseconds: 200),
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: on ? color.withAlpha(36) : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 16, color: on ? color : kMuted),
-            const SizedBox(width: 6),
+            SizedBox(width: 6),
             Text(label,
                 style: TextStyle(
                     fontSize: 13,
@@ -817,7 +914,7 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         },
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: Duration(milliseconds: 200),
           width: 44,
           height: 44,
           decoration: BoxDecoration(
@@ -848,8 +945,8 @@ class _MenuRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(children: [
         Icon(icon, size: 19, color: kMuted),
-        const SizedBox(width: 12),
-        Text(label, style: const TextStyle(fontSize: 14.5)),
+        SizedBox(width: 12),
+        Text(label, style: TextStyle(fontSize: 14.5)),
       ]);
 }
 
@@ -862,7 +959,7 @@ class _Cursor extends StatefulWidget {
 
 class _CursorState extends State<_Cursor> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 700))
+      vsync: this, duration: Duration(milliseconds: 700))
     ..repeat(reverse: true);
 
   @override
@@ -891,7 +988,7 @@ class _Dots extends StatefulWidget {
 
 class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1100))
+      vsync: this, duration: Duration(milliseconds: 1100))
     ..repeat();
 
   @override
@@ -908,7 +1005,7 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
         builder: (_, __) => Row(mainAxisSize: MainAxisSize.min, children: [
           for (var i = 0; i < 3; i++)
             Container(
-              margin: const EdgeInsets.only(right: 6, top: 10, bottom: 10),
+              margin: EdgeInsets.only(right: 6, top: 10, bottom: 10),
               width: 8,
               height: 8,
               decoration: BoxDecoration(
@@ -922,7 +1019,7 @@ class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
 }
 
 Widget _iconBtn(IconData i, String tip, VoidCallback onTap,
-        {VoidCallback? onLong, double size = 18}) =>
+        {VoidCallback? onLong, double size = 18, Color? color}) =>
     Tooltip(
       message: tip,
       child: InkWell(
@@ -930,8 +1027,8 @@ Widget _iconBtn(IconData i, String tip, VoidCallback onTap,
         onTap: onTap,
         onLongPress: onLong,
         child: Padding(
-          padding: const EdgeInsets.all(9),
-          child: Icon(i, size: size, color: kMuted),
+          padding: EdgeInsets.all(9),
+          child: Icon(i, size: size, color: color ?? kMuted),
         ),
       ),
     );
@@ -942,7 +1039,7 @@ List<InlineSpan> _md(String text) {
   final lines = text.split('\n');
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    var base = const TextStyle();
+    var base = TextStyle();
     final h = RegExp(r'^(#{1,6})\s+(.*)$').firstMatch(line);
     if (h != null) {
       line = h.group(2)!;
@@ -970,7 +1067,7 @@ List<InlineSpan> _md(String text) {
             style: _mono.copyWith(
                 fontSize: 13.5,
                 backgroundColor: kSurface2,
-                color: const Color(0xFFE9E2FF))));
+                color: kInline)));
       } else {
         spans.add(TextSpan(
             text: m.group(3),
@@ -984,7 +1081,7 @@ List<InlineSpan> _md(String text) {
     if (pos < line.length) {
       spans.add(TextSpan(text: line.substring(pos), style: base));
     }
-    if (i < lines.length - 1) spans.add(const TextSpan(text: '\n'));
+    if (i < lines.length - 1) spans.add(TextSpan(text: '\n'));
   }
   return spans;
 }
@@ -1013,16 +1110,16 @@ List<InlineSpan> _highlight(String code, String lang) {
     Color? c;
     FontStyle? fs;
     if (m.group(1) != null) {
-      c = const Color(0xFF6C7384);
+      c = kSynCom;
       fs = FontStyle.italic;
     } else if (m.group(2) != null) {
-      c = const Color(0xFF9BE3B8);
+      c = kSynStr;
     } else if (m.group(3) != null) {
-      c = const Color(0xFFF2B880);
+      c = kSynNum;
     } else if (_kw.contains(t)) {
-      c = const Color(0xFFC0B2FF);
+      c = kSynKw;
     } else if (m.end < code.length && code[m.end] == '(') {
-      c = const Color(0xFF7CC4FF);
+      c = kSynFn;
     }
     spans.add(TextSpan(
         text: t, style: c == null ? null : TextStyle(color: c, fontStyle: fs)));
@@ -1036,11 +1133,12 @@ class MsgView extends StatelessWidget {
   final String text;
   final bool streaming;
   final Color accent;
-  MsgView(this.text, {this.streaming = false, this.accent = kChat});
+  MsgView(this.text, {this.streaming = false, Color? accent}) : accent = accent ?? kChat;
 
   @override
   Widget build(BuildContext context) {
     final parts = text.split('```');
+    final canPlay = !streaming && (parts.length - 1) ~/ 2 <= 1;
     final out = <Widget>[];
     String? file;
     for (var i = 0; i < parts.length; i++) {
@@ -1065,22 +1163,22 @@ class MsgView extends StatelessWidget {
         t = t.trim();
         if (t.isNotEmpty) {
           out.add(Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: EdgeInsets.symmetric(vertical: 4),
             child: SelectableText.rich(TextSpan(
                 children: _md(t),
-                style: _font('Figtree', const TextStyle(fontSize: 15.5, height: 1.55)))),
+                style: _font('Figtree', TextStyle(fontSize: 15.5, height: 1.55)))),
           ));
         }
         if (run != null) out.add(_RunChip(run));
         file = next;
       } else {
-        out.add(CodeBlock(parts[i], file: file));
+        out.add(CodeBlock(parts[i], file: file, canPlay: canPlay));
         file = null;
       }
     }
     if (streaming) {
       out.add(Padding(
-          padding: const EdgeInsets.only(top: 6), child: _Cursor(color: accent)));
+          padding: EdgeInsets.only(top: 6), child: _Cursor(color: accent)));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: out);
   }
@@ -1092,17 +1190,17 @@ class _RunChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: EdgeInsets.symmetric(vertical: 4),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: kSurface,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: kLine),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.play_arrow_rounded, size: 17, color: kCode),
-            const SizedBox(width: 6),
+            Icon(Icons.play_arrow_rounded, size: 17, color: kCode),
+            SizedBox(width: 6),
             Flexible(
                 child: Text(cmd,
                     overflow: TextOverflow.ellipsis,
@@ -1115,7 +1213,8 @@ class _RunChip extends StatelessWidget {
 class CodeBlock extends StatelessWidget {
   final String raw;
   final String? file;
-  CodeBlock(this.raw, {this.file});
+  final bool canPlay;
+  CodeBlock(this.raw, {this.file, this.canPlay = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1124,30 +1223,41 @@ class CodeBlock extends StatelessWidget {
     final lang = nl == -1 ? '' : raw.substring(0, nl).trim().toLowerCase();
     final code = nl == -1 ? raw : raw.substring(nl + 1).trimRight();
     final isFile = file != null || !plain.contains(lang);
+    final kind = canPlay ? _playKind(lang, file) : null;
     final lines = '\n'.allMatches(code).length + 1;
     final gutter = List.generate(lines, (i) => '${i + 1}').join('\n');
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
+      margin: EdgeInsets.symmetric(vertical: 8),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: const Color(0xFF101217),
+        color: kCodeBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: kLine),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: kSurface,
             border: Border(bottom: BorderSide(color: kLine)),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 2, 4, 2),
+          padding: EdgeInsets.fromLTRB(14, 2, 4, 2),
           child: Row(children: [
             Expanded(
               child: Text(file ?? (lang.isEmpty ? 'code' : lang),
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 13, color: kMuted, fontWeight: FontWeight.w600)),
             ),
+            if (kind != null)
+              _playBtn(kind == 'html' ? 'Play' : 'Run', () {
+                if (kind == 'html') {
+                  _openPreview(context, {'index.html': code}, 'index.html');
+                } else {
+                  final isPy = kind == 'py';
+                  final name = (file ?? (isPy ? 'main.py' : 'main.js')).split('/').last;
+                  _runProject(context, {name: code + '\n'});
+                }
+              }),
             _iconBtn(Icons.copy_rounded, 'Copy', () {
               Clipboard.setData(ClipboardData(text: code));
               _toast(context, 'Copy ho gaya');
@@ -1166,12 +1276,12 @@ class CodeBlock extends StatelessWidget {
         ),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
+          padding: EdgeInsets.fromLTRB(12, 12, 16, 12),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(gutter,
                 textAlign: TextAlign.right,
                 style: _mono.copyWith(color: kFaint)),
-            const SizedBox(width: 14),
+            SizedBox(width: 14),
             SelectableText.rich(
                 TextSpan(children: _highlight(code, lang), style: _mono)),
           ]),
@@ -1305,14 +1415,26 @@ class ProjectBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final files = _parseFiles(text);
     if (files.isEmpty) return SizedBox.shrink();
+    final htmls = files.keys.where((k) => k.toLowerCase().endsWith('.html')).toList();
+    final htmlMain = htmls.isEmpty
+        ? null
+        : (htmls.contains('index.html') ? 'index.html' : htmls.first);
+    final hasRunnable = files.keys.any((k) => RegExp(r'\.(py|js)$').hasMatch(k));
     return Padding(
       padding: EdgeInsets.only(top: 8),
       child: Wrap(spacing: 8, children: [
-        FilledButton.icon(
-          onPressed: () => _runProject(context, files),
-          icon: Icon(Icons.play_arrow),
-          label: Text('Run & auto-fix'),
-        ),
+        if (htmlMain != null)
+          FilledButton.icon(
+            onPressed: () => _openPreview(context, files, htmlMain),
+            icon: Icon(Icons.play_arrow_rounded),
+            label: Text('Play'),
+          ),
+        if (htmlMain == null || hasRunnable)
+          FilledButton.icon(
+            onPressed: () => _runProject(context, files),
+            icon: Icon(Icons.play_arrow),
+            label: Text('Run & auto-fix'),
+          ),
         OutlinedButton.icon(
           onPressed: () => _pushProject(context, files),
           icon: Icon(Icons.cloud_upload_outlined),
@@ -1713,4 +1835,121 @@ Future<void> _tavilyKeyDialog(BuildContext context) async {
       ],
     ),
   );
+}
+
+
+String? _playKind(String lang, String? file) {
+  final f = (file ?? '').toLowerCase();
+  if (lang == 'html' || lang == 'htm' || f.endsWith('.html')) return 'html';
+  if (lang == 'python' || lang == 'py' || f.endsWith('.py')) return 'py';
+  if (lang == 'javascript' || lang == 'js' || lang == 'node' || f.endsWith('.js')) return 'js';
+  return null;
+}
+
+Widget _playBtn(String label, VoidCallback onTap) => Padding(
+      padding: EdgeInsets.only(right: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: kCode.withAlpha(34),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.play_arrow_rounded, size: 18, color: kCode),
+            SizedBox(width: 3),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700, color: kCode)),
+          ]),
+        ),
+      ),
+    );
+
+String _inlineHtml(Map<String, String> files, String main) {
+  var html = files[main] ?? '';
+  String? find(String ref) {
+    final n = ref.replaceFirst(RegExp(r'^\./'), '');
+    return files[n] ?? files[n.split('/').last];
+  }
+
+  html = html.replaceAllMapped(
+      RegExp(r'''<link[^>]*href=["']([^"']+)["'][^>]*>''', caseSensitive: false),
+      (m) {
+    final tag = m.group(0)!;
+    if (!tag.toLowerCase().contains('stylesheet')) return tag;
+    final css = find(m.group(1)!);
+    return css == null ? tag : '<style>\n' + css + '\n</style>';
+  });
+  html = html.replaceAllMapped(
+      RegExp(r'''<script([^>]*)src=["']([^"']+)["']([^>]*)>\s*</script>''', caseSensitive: false),
+      (m) {
+    final js = find(m.group(2)!);
+    return js == null ? m.group(0)! : '<script>\n' + js + '\n</script>';
+  });
+  if (!html.toLowerCase().contains('viewport')) {
+    html = html.replaceFirstMapped(RegExp(r'<head[^>]*>', caseSensitive: false),
+        (m) => m.group(0)! + '<meta name="viewport" content="width=device-width, initial-scale=1">');
+  }
+  return html;
+}
+
+void _openPreview(BuildContext context, Map<String, String> files, String main) {
+  Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PreviewScreen(main, _inlineHtml(files, main))));
+}
+
+class PreviewScreen extends StatefulWidget {
+  final String title;
+  final String html;
+  PreviewScreen(this.title, this.html);
+  @override
+  State<PreviewScreen> createState() => _PreviewScreenState();
+}
+
+class _PreviewScreenState extends State<PreviewScreen> {
+  late final WebViewController _c = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..setBackgroundColor(Colors.white)
+    ..loadHtmlString(widget.html);
+  bool _showCode = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(
+        title: Text(widget.title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        actions: [
+          IconButton(
+            tooltip: _showCode ? 'Preview' : 'Code dekho',
+            icon: Icon(_showCode ? Icons.play_arrow_rounded : Icons.code_rounded),
+            onPressed: () => setState(() => _showCode = !_showCode),
+          ),
+          IconButton(
+            tooltip: 'Reload',
+            icon: Icon(Icons.refresh_rounded),
+            onPressed: () {
+              setState(() => _showCode = false);
+              _c.loadHtmlString(widget.html);
+            },
+          ),
+        ],
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Container(height: 1, color: kLine),
+        ),
+      ),
+      body: SafeArea(
+        child: _showCode
+            ? SingleChildScrollView(
+                padding: EdgeInsets.all(14),
+                child: SelectableText(widget.html, style: _mono),
+              )
+            : WebViewWidget(controller: _c),
+      ),
+    );
+  }
 }
