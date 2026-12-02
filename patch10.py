@@ -9,7 +9,7 @@ if s.count(old) != 1:
 new = """    final items = <Widget>[];
     if (query.isEmpty && ready) {
       final groups = [
-        ['deepseek-v4.1-flash', 'deepseek-v4-flash', 'deepseek-v4'],
+        ['kimi-k3'], ['deepseek-v4'], ['minimax-m3'],
         ['glm-5.3', 'glm-5'],
         ['gemini-3.8-flash', 'gemini-3-flash'],
       ];
