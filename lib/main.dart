@@ -3383,7 +3383,7 @@ class _VoiceScreenState extends State<VoiceScreen>
       await _stt.listen(
         localeId: hindi ? 'hi_IN' : 'en_IN',
         listenFor: Duration(seconds: 30),
-        pauseFor: Duration(seconds: 3),
+        pauseFor: Duration(seconds: 1),
         onResult: (r) {
           if (closed || !mounted) return;
           setState(() => heard = r.recognizedWords);
