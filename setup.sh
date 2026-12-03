@@ -8,3 +8,4 @@ sed -i "s/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.m
 flutter pub add flutter_tts speech_to_text
 sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/><queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent></queries><application|' android/app/src/main/AndroidManifest.xml
 flutter pub add audioplayers
+flutter pub add url_launcher
