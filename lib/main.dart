@@ -128,12 +128,26 @@ ThemeData _theme(bool dark) {
   );
 }
 
+Future<void> loadCustomProviders() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final list = p.getStringList('customProviders') ?? [];
+    final custom = providers.remove('Custom') ?? ['', ''];
+    for (final e in list) {
+      final parts = e.split('|');
+      if (parts.length >= 3) providers[parts[0]] = [parts[1], parts[2]];
+    }
+    providers['Custom'] = custom;
+  } catch (_) {}
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final p = await SharedPreferences.getInstance();
     darkMode.value = p.getBool('dark') ?? true;
   } catch (_) {}
+  await loadCustomProviders();
   runApp(ValueListenableBuilder<bool>(
     valueListenable: darkMode,
     builder: (_, dark, __) {
@@ -599,6 +613,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final b = TextEditingController(text: baseUrl);
     final k = TextEditingController(text: apiKey);
     final m = TextEditingController(text: model);
+    final n = TextEditingController();
     String prov = providers.entries
         .firstWhere((e) => e.value[0] == baseUrl,
             orElse: () => MapEntry('Custom', ['', '']))
@@ -632,6 +647,35 @@ class _ChatScreenState extends State<ChatScreen> {
               TextField(controller: b, decoration: InputDecoration(labelText: 'Base URL')),
               TextField(controller: k, obscureText: true, decoration: InputDecoration(labelText: 'API key')),
               TextField(controller: m, decoration: InputDecoration(labelText: 'Model')),
+              if (prov == 'Custom')
+                TextField(controller: n, decoration: InputDecoration(labelText: 'Provider name (to save)')),
+              if (prov == 'Custom')
+                TextButton(
+                  onPressed: () async {
+                    final name = n.text.trim();
+                    final url = b.text.trim();
+                    if (name.isEmpty || url.isEmpty || name == 'Custom') return;
+                    final list = p.getStringList('customProviders') ?? [];
+                    list.removeWhere((e) => e.split('|')[0] == name);
+                    list.add('$name|$url|${m.text.trim()}');
+                    await p.setStringList('customProviders', list);
+                    await p.setString('apiKey|$url', k.text.trim());
+                    await loadCustomProviders();
+                    setD(() => prov = name);
+                  },
+                  child: Text('Save as provider'),
+                ),
+              if ((p.getStringList('customProviders') ?? []).any((e) => e.split('|')[0] == prov))
+                TextButton(
+                  onPressed: () async {
+                    final list = p.getStringList('customProviders') ?? [];
+                    list.removeWhere((e) => e.split('|')[0] == prov);
+                    await p.setStringList('customProviders', list);
+                    providers.remove(prov);
+                    setD(() => prov = 'Custom');
+                  },
+                  child: Text('Delete provider', style: TextStyle(color: Colors.red)),
+                ),
             ]),
           ),
           actions: [
