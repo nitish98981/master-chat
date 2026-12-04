@@ -1053,6 +1053,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 color: kFaint)),
       );
 
+  void _togglePin(Chat c) {
+    if (!c.pinned && chats.where((x) => x.pinned).length >= 3) {
+      _toast(context, 'Sirf 3 chats pin ho sakti hain');
+      return;
+    }
+    setState(() => c.pinned = !c.pinned);
+    _saveHistory();
+  }
+
   Widget _chatTile(Chat c, {double indent = 0}) {
     final sel = c == cur;
     return Padding(
@@ -1086,6 +1095,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 onSelected: (v) {
                   if (v == 'rename') _renameChat(c);
                   if (v == 'move') _moveChat(c);
+                  if (v == 'pin') _togglePin(c);
                   if (v == 'del') _deleteChat(c);
                 },
                 itemBuilder: (_) => [
@@ -1095,6 +1105,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                       value: 'move',
                       child: _MenuRow(Icons.folder_open_rounded, 'Project me rakho')),
+                  PopupMenuItem(
+                      value: 'pin',
+                      child: _MenuRow(c.pinned ? Icons.push_pin : Icons.push_pin_outlined, c.pinned ? 'Unpin' : 'Pin karo')),
                   PopupMenuItem(
                       value: 'del',
                       child: _MenuRow(Icons.delete_outline_rounded, 'Delete')),
@@ -1232,6 +1245,10 @@ class _ChatScreenState extends State<ChatScreen> {
             child: ListView(
               padding: EdgeInsets.fromLTRB(8, 4, 8, 24),
               children: [
+                if (chats.any((x) => x.pinned)) ...[
+                  _drawerLabel('PINNED'),
+                  for (final c in chats.where((x) => x.pinned)) _chatTile(c),
+                ],
                 _drawerLabel('PROJECTS'),
                 if (projects.isEmpty)
                   Padding(
@@ -1242,7 +1259,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 for (final pr in projects) ..._projectBlock(pr),
                 _drawerLabel('CHATS'),
-                for (final c in free) _chatTile(c),
+                for (final c in free.where((x) => !x.pinned)) _chatTile(c),
               ],
             ),
           ),
@@ -2753,13 +2770,15 @@ class Chat {
   int updated;
   String summary;
   int sumCount;
+  bool pinned;
   Chat(this.id,
       {this.title = 'Nayi chat',
       this.projectId,
       List<Msg>? msgs,
       this.updated = 0,
       this.summary = '',
-      this.sumCount = 0})
+      this.sumCount = 0,
+      this.pinned = false})
       : msgs = msgs ?? <Msg>[];
 
   Map<String, dynamic> toJson() => {
@@ -2769,6 +2788,7 @@ class Chat {
         'updated': updated,
         'summary': summary,
         'sumCount': sumCount,
+        'pinned': pinned,
         'msgs': msgs.map((m) => {'role': m.role, 'text': m.text}).toList(),
       };
 
@@ -2779,6 +2799,7 @@ class Chat {
         updated: (j['updated'] ?? 0) as int,
         summary: (j['summary'] ?? '').toString(),
         sumCount: (j['sumCount'] ?? 0) as int,
+        pinned: j['pinned'] == true,
         msgs: ((j['msgs'] ?? []) as List)
             .map((e) => Msg(e['role'].toString(), e['text'].toString()))
             .toList(),
