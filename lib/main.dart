@@ -318,6 +318,18 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  Future<void> _toggleAutoRun() async {
+    final p = await SharedPreferences.getInstance();
+    final cur = p.getBool('autoRun') ?? false;
+    if (!cur) {
+      final ok = await _confirm('Auto-run ON karein?',
+          'AI ka likha python/node code bina poochhe tumhare Termux me chalega. Wo files badal ya delete kar sakta hai. Sirf tab ON karo jab tum bharosa karte ho.');
+      if (!ok) return;
+    }
+    await p.setBool('autoRun', !cur);
+    if (mounted) _toast(context, !cur ? 'Auto-run ON' : 'Auto-run OFF');
+  }
+
   Future<void> _toggleAuto() async {
     final p = await SharedPreferences.getInstance();
     final v = !(p.getBool('autoMode') ?? false);
@@ -1454,6 +1466,8 @@ class _ChatScreenState extends State<ChatScreen> {
             if (v == 'voice') showVoiceSettings(context);
             if (v == 'websrc') Navigator.push(context, MaterialPageRoute(builder: (_) => WebSourcesScreen()));
             if (v == 'auto') _toggleAuto();
+            if (v == 'autorun') _toggleAutoRun();
+            if (v == 'img') Navigator.push(context, MaterialPageRoute(builder: (_) => ImageStudioScreen()));
             if (v == 'clear') _clear();
           },
           itemBuilder: (_) => [
@@ -1475,6 +1489,12 @@ class _ChatScreenState extends State<ChatScreen> {
             PopupMenuItem(
                 value: 'auto',
                 child: _MenuRow(Icons.auto_awesome_rounded, 'Auto model ON/OFF')),
+            PopupMenuItem(
+                value: 'autorun',
+                child: _MenuRow(Icons.play_circle_outline_rounded, 'Auto-run ON/OFF')),
+            PopupMenuItem(
+                value: 'img',
+                child: _MenuRow(Icons.image_outlined, 'Image banao')),
             PopupMenuItem(
                 value: 'clear',
                 enabled: !busy,
@@ -2594,6 +2614,15 @@ Future<Map<String, dynamic>?> _runAgent(
     } else if (js.isNotEmpty) {
       guess = 'node ${js.first}';
     }
+  }
+  if ((p.getBool('autoRun') ?? false) &&
+      (p.getString('runToken') ?? '').isNotEmpty &&
+      RegExp(r'^(python|node) [\w./-]+( [\w./=-]+)*$').hasMatch(guess)) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RunDialog(files, guess, p.getString('runToken') ?? ''),
+    );
   }
   final cmd = TextEditingController(text: guess);
   final tok = TextEditingController(text: p.getString('runToken') ?? '');
@@ -4167,6 +4196,86 @@ class _WebSrcPageState extends State<_WebSrcPage> {
             : null,
       ),
       body: WebViewWidget(controller: c),
+    );
+  }
+}
+
+
+class ImageStudioScreen extends StatefulWidget {
+  @override
+  State<ImageStudioScreen> createState() => _ImageStudioScreenState();
+}
+
+class _ImageStudioScreenState extends State<ImageStudioScreen> {
+  final pc = TextEditingController();
+  String? url;
+  int size = 1024;
+
+  void _gen() {
+    final t = pc.text.trim();
+    if (t.isEmpty) return;
+    final seed = DateTime.now().millisecondsSinceEpoch % 1000000;
+    setState(() => url =
+        'https://image.pollinations.ai/prompt/${Uri.encodeComponent(t)}?width=$size&height=$size&nologo=true&model=flux&seed=$seed');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(backgroundColor: kBg, title: Text('Image banao')),
+      body: ListView(padding: EdgeInsets.all(16), children: [
+        TextField(
+            controller: pc,
+            minLines: 2,
+            maxLines: 5,
+            decoration: InputDecoration(
+                hintText: 'Kya banana hai? (English me likho to behtar)')),
+        SizedBox(height: 10),
+        Wrap(spacing: 8, children: [
+          for (final v in [512, 768, 1024])
+            ChoiceChip(
+                label: Text('$v'),
+                selected: size == v,
+                onSelected: (_) => setState(() => size = v)),
+        ]),
+        SizedBox(height: 10),
+        FilledButton.icon(
+            onPressed: _gen,
+            icon: Icon(Icons.auto_awesome_rounded),
+            label: Text('Banao')),
+        SizedBox(height: 6),
+        Text('Free hai: 15 second me ek hi image. Jaldi dobara dabaoge to error aa sakta hai.',
+            style: TextStyle(fontSize: 12, color: kFaint)),
+        if (url != null) ...[
+          SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.network(url!,
+                key: ValueKey(url),
+                loadingBuilder: (c, child, pr) => pr == null
+                    ? child
+                    : Padding(
+                        padding: EdgeInsets.all(40),
+                        child: Center(child: CircularProgressIndicator())),
+                errorBuilder: (c, e, st) => Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('Image nahi bani. 15 second ruk ke dobara try karo.',
+                        style: TextStyle(color: kWarn)))),
+          ),
+          Wrap(children: [
+            TextButton.icon(
+                onPressed: () => Clipboard.setData(ClipboardData(text: url!)),
+                icon: Icon(Icons.link_rounded),
+                label: Text('Link copy')),
+            TextButton.icon(
+                onPressed: () => launchUrl(Uri.parse(url!),
+                    mode: LaunchMode.externalApplication),
+                icon: Icon(Icons.open_in_browser_rounded),
+                label: Text('Chrome me kholo (save ke liye)')),
+          ]),
+        ],
+      ]),
     );
   }
 }
