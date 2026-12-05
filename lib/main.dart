@@ -516,6 +516,13 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  Future<void> _resetDead() async {
+    final p = await SharedPreferences.getInstance();
+    final n = (p.getStringList('deadModels') ?? <String>[]).length;
+    await p.remove('deadModels');
+    if (mounted) _toast(context, '$n band model ki list saaf ho gayi');
+  }
+
   Future<void> _toggleAuto() async {
     final p = await SharedPreferences.getInstance();
     final v = !(p.getBool('autoMode') ?? false);
@@ -542,6 +549,7 @@ class _ChatScreenState extends State<ChatScreen> {
       for (final m in ms) {
         final l = m.toLowerCase();
         if (bad.any((x) => l.contains(x))) continue;
+        if ((p.getStringList('deadModels') ?? <String>[]).contains('$u||$m')) continue;
         final r = pri.indexWhere((x) => l.contains(x));
         if (r >= 0 && r < bestRank) {
           bestRank = r;
@@ -581,7 +589,7 @@ class _ChatScreenState extends State<ChatScreen> {
           final c = p.getStringList('models|$u') ?? <String>[];
           if (c.isNotEmpty) m = c.first;
         }
-        if (m.isNotEmpty) out.add([u, key, m]);
+        if (m.isNotEmpty && !(p.getStringList('deadModels') ?? <String>[]).contains('$u||$m')) out.add([u, key, m]);
       }
     } catch (_) {}
     return out;
@@ -632,6 +640,15 @@ class _ChatScreenState extends State<ChatScreen> {
           res0 = r;
           if (i > 0 && mounted) _toast(context, '${_provName(c[0])} pe chala gaya');
           break;
+        }
+        if (r.statusCode == 404) {
+          final dp0 = await SharedPreferences.getInstance();
+          final dl0 = List<String>.from(dp0.getStringList('deadModels') ?? <String>[]);
+          final dk0 = '${c[0]}||${c[2]}';
+          if (!dl0.contains(dk0)) {
+            dl0.add(dk0);
+            await dp0.setStringList('deadModels', dl0);
+          }
         }
         lastErr = 'Error ${r.statusCode}: ${await r.stream.bytesToString()}';
       } catch (e) {
@@ -1918,6 +1935,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (v == 'voice') showVoiceSettings(context);
             if (v == 'websrc') Navigator.push(context, MaterialPageRoute(builder: (_) => WebSourcesScreen()));
             if (v == 'auto') _toggleAuto();
+            if (v == 'deadreset') _resetDead();
             if (v == 'think') _pickThink();
             if (v == 'memsave') _saveMemory();
             if (v == 'mem') Navigator.push(context, MaterialPageRoute(builder: (_) => MemoryScreen(_continueMemory)));
@@ -1948,6 +1966,9 @@ class _ChatScreenState extends State<ChatScreen> {
             PopupMenuItem(
                 value: 'auto',
                 child: _MenuRow(Icons.auto_awesome_rounded, 'Auto model ON/OFF')),
+            PopupMenuItem(
+                value: 'deadreset',
+                child: _MenuRow(Icons.restart_alt_rounded, 'Band models ki list reset')),
             PopupMenuItem(
                 value: 'think',
                 child: _MenuRow(Icons.psychology_outlined, 'Thinking level')),
