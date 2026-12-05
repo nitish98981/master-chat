@@ -3201,6 +3201,7 @@ class _ModelPickerState extends State<ModelPicker> {
     }
     if (query.isEmpty && ready) {
       final groups = [
+        ['claude-fable', 'claude-mythos', 'claude-opus'],
         ['deepseek-v4.1-flash', 'deepseek-v4-flash', 'deepseek-v4'],
         ['glm-5.3', 'glm-5'],
         ['gemini-3.8-flash', 'gemini-3-flash'],
