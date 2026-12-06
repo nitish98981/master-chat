@@ -1065,7 +1065,7 @@ class _ChatScreenState extends State<ChatScreen> {
             _setTile(Icons.extension_outlined, 'Plugins', 'AI ke liye extra instructions',
                 () => Navigator.push(ctx, MaterialPageRoute(builder: (_) => PluginsScreen()))),
             _drawerLabel('AWAAZ'),
-            _setTile(Icons.record_voice_over_rounded, 'Voice', 'Boy ya Girl awaaz', () => showVoiceSettings(ctx)),
+            _setTile(Icons.record_voice_over_rounded, 'Voice', 'Boy ya Girl awaaz', () => Navigator.push(ctx, MaterialPageRoute(builder: (_) => VoiceSettingsScreen()))),
             _drawerLabel('WEB'),
             _setTile(Icons.travel_explore_rounded, 'Web search key', 'Tavily key', () => _tavilyKeyDialog(ctx)),
             _setTile(Icons.public_rounded, 'Web Sources', 'Gemini, ChatGPT, Claude sites',
@@ -4869,7 +4869,7 @@ class _VoiceScreenState extends State<VoiceScreen>
     t = t.trim();
     if (t.isEmpty) {
       empties++;
-      if (empties >= 3) {
+      if (empties >= 1) {
         if (mounted) {
           setState(() {
             mode = 'idle';
@@ -4903,6 +4903,8 @@ class _VoiceScreenState extends State<VoiceScreen>
       note = 'Bol raha hoon... (tap = chup)';
     });
     await Speaker.say(reply);
+    if (closed || !mounted) return;
+    await Future.delayed(Duration(milliseconds: 700));
     if (closed || !mounted) return;
     _listen();
   }
@@ -6183,6 +6185,104 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
                 icon: Icon(Icons.save_alt_rounded),
                 label: Text('Phone me save karo')),
           ]),
+      ]),
+    );
+  }
+}
+
+
+class VoiceSettingsScreen extends StatefulWidget {
+  @override
+  State<VoiceSettingsScreen> createState() => _VoiceSettingsScreenState();
+}
+
+class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
+  String gender = 'girl';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    Speaker.stop();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    final v = p.getString('gemVoice') ?? 'Kore';
+    if (mounted) setState(() => gender = (v == 'Puck' || v == 'Charon') ? 'boy' : 'girl');
+  }
+
+  Future<void> _pick(String g) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('ttsEngine', 'gemini');
+    await p.setString('gemVoice', g == 'boy' ? 'Puck' : 'Kore');
+    await Speaker.stop();
+    if (mounted) setState(() => gender = g);
+  }
+
+  Widget _opt(String g, String label, IconData ic) {
+    final on = gender == g;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _pick(g),
+        child: Container(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          decoration: BoxDecoration(
+            color: on ? kCode.withOpacity(.12) : kSurface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: on ? kCode : kLine, width: on ? 1.6 : 1),
+          ),
+          child: Column(children: [
+            Icon(ic, size: 34, color: on ? kCode : kMuted),
+            SizedBox(height: 8),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w700, color: on ? kCode : kText)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const sample = 'Namaste! Main aapki awaaz hoon. Kaisi lag rahi hai?';
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(backgroundColor: kBg, title: Text('Voice')),
+      body: ListView(padding: EdgeInsets.all(18), children: [
+        Row(children: [
+          _opt('boy', 'Boy', Icons.face_6_rounded),
+          SizedBox(width: 12),
+          _opt('girl', 'Girl', Icons.face_3_rounded),
+        ]),
+        Container(
+          margin: EdgeInsets.only(top: 18),
+          padding: EdgeInsets.all(16),
+          decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kLine)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Awaaz test', style: TextStyle(fontWeight: FontWeight.w700)),
+            SizedBox(height: 6),
+            Text(sample, style: TextStyle(color: kMuted, height: 1.4)),
+            SizedBox(height: 12),
+            FilledButton.icon(
+                onPressed: () => Speaker.toggle(sample),
+                icon: Icon(Icons.volume_up_rounded),
+                label: Text('Sunao / Ruko')),
+          ]),
+        ),
+        SizedBox(height: 14),
+        Text('Gemini key chahiye (AI settings me Gemini ki key daalo) aur net zaroori hai.',
+            style: TextStyle(fontSize: 12.5, color: kFaint, height: 1.4)),
       ]),
     );
   }
