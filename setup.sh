@@ -44,3 +44,5 @@ flutter pub add dev:flutter_launcher_icons
 printf 'flutter_launcher_icons:\n  android: true\n  ios: false\n  image_path: "icon.png"\n  adaptive_icon_background: "#14161C"\n  adaptive_icon_foreground: "icon_fg.png"\n' > flutter_launcher_icons.yaml
 dart run flutter_launcher_icons
 sed -i 's|android:label="[^"]*"|android:label="Manthan"|' android/app/src/main/AndroidManifest.xml
+flutter pub add image_picker
+flutter pub add file_picker:^13.4.1
