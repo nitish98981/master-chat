@@ -1083,6 +1083,15 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  bool _looksLikeImage(String t) {
+    final l = t.toLowerCase();
+    if (l.length > 200) return false;
+    final noun = RegExp(r'\b(image|images|photo|pic|picture|tasveer|wallpaper|logo|poster|painting)\b');
+    final verb = RegExp(r'\b(banao|bana do|bana de|banaiye|generate|generator|create|draw|dikhao|karo)\b');
+    final howto = RegExp(r'\b(kaise|how|code|app|api|python|script|program|tool|website)\b');
+    return noun.hasMatch(l) && verb.hasMatch(l) && !howto.hasMatch(l);
+  }
+
   Future<void> _toggleAuto() async {
     final p = await SharedPreferences.getInstance();
     final v = !(p.getBool('autoMode') ?? false);
@@ -1273,6 +1282,14 @@ class _ChatScreenState extends State<ChatScreen> {
       ctrl.clear();
       await _chatImage(text);
       return;
+    }
+    if (!_imgMode && !coding && _att.isEmpty && _looksLikeImage(text)) {
+      final yes = await _confirm('Image banau?', 'Ye image ki request lag rahi hai. Pollinations se image banau?\n(Nahi = AI text me jawab dega)');
+      if (yes) {
+        ctrl.clear();
+        await _chatImage(text);
+        return;
+      }
     }
     if (text == '/save') {
       ctrl.clear();
