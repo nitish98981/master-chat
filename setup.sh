@@ -46,3 +46,4 @@ dart run flutter_launcher_icons
 sed -i 's|android:label="[^"]*"|android:label="Manthan"|' android/app/src/main/AndroidManifest.xml
 flutter pub add image_picker
 flutter pub add file_picker:^13.4.1
+flutter pub add cryptography
