@@ -203,7 +203,7 @@ Map<String, List<String>> providers = {
   'Groq': ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b'],
   'OpenRouter': ['https://openrouter.ai/api/v1', 'openai/gpt-oss-120b:free'],
   'OpenAI': ['https://api.openai.com/v1', 'gpt-4o-mini'],
-  'NVIDIA': ['https://integrate.api.nvidia.com/v1', 'meta/llama-3.3-70b-instruct'],
+  'NVIDIA': ['https://integrate.api.nvidia.com/v1', 'moonshotai/kimi-k3.1-pro'],
   'Gemini': ['https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.0-flash'],
   'DeepSeek': ['https://api.deepseek.com/v1', 'deepseek-chat'],
   'Custom': ['', ''],
@@ -798,23 +798,41 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<Uint8List> _imgCloudflare(String prompt, SharedPreferences p) async {
-    final acc = p.getString('cfAccount') ?? '';
-    final tok = p.getString('cfToken') ?? '';
+    final acc = (p.getString('cfAccount') ?? '').trim();
+    final tok = (p.getString('cfToken') ?? '')
+        .trim()
+        .replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '');
     if (acc.isEmpty || tok.isEmpty) {
       throw 'Cloudflare Account ID aur token save nahi hai (Image engine me Cloudflare chuno)';
     }
     final model = p.getString('cfModel') ?? '@cf/black-forest-labs/flux-1-schnell';
-    final body = model.contains('flux')
-        ? <String, dynamic>{'prompt': prompt, 'steps': 4}
-        : <String, dynamic>{'prompt': prompt};
-    final r = await http
-        .post(Uri.parse('https://api.cloudflare.com/client/v4/accounts/$acc/ai/run/$model'),
-            headers: {'Authorization': 'Bearer $tok', 'Content-Type': 'application/json'},
-            body: jsonEncode(body))
-        .timeout(Duration(seconds: 120));
+    final uri = Uri.parse('https://api.cloudflare.com/client/v4/accounts/$acc/ai/run/$model');
+    http.Response r;
+    if (model.contains('flux-2')) {
+      final req = http.MultipartRequest('POST', uri)
+        ..headers['Authorization'] = 'Bearer $tok'
+        ..fields['prompt'] = prompt
+        ..fields['width'] = '1024'
+        ..fields['height'] = '1024';
+      if (model.contains('flux-2-dev')) req.fields['steps'] = '25';
+      final sr = await req.send().timeout(Duration(seconds: 150));
+      r = await http.Response.fromStream(sr);
+    } else {
+      final body = model.contains('flux')
+          ? <String, dynamic>{'prompt': prompt, 'steps': 4}
+          : <String, dynamic>{'prompt': prompt};
+      r = await http
+          .post(uri,
+              headers: {'Authorization': 'Bearer $tok', 'Content-Type': 'application/json'},
+              body: jsonEncode(body))
+          .timeout(Duration(seconds: 120));
+    }
     if (r.statusCode != 200) {
       var msg = utf8.decode(r.bodyBytes, allowMalformed: true);
       if (msg.length > 300) msg = msg.substring(0, 300);
+      if (r.statusCode == 401 || r.statusCode == 403) {
+        throw 'Cloudflare ${r.statusCode}: Account ID ya API token galat hai, ya token me Workers AI permission nahi hai. $msg';
+      }
       throw 'Cloudflare ${r.statusCode}: $msg';
     }
     if ((r.headers['content-type'] ?? '').startsWith('image/')) return r.bodyBytes;
@@ -849,6 +867,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (r.statusCode != 200) {
       var msg = utf8.decode(r.bodyBytes, allowMalformed: true);
       if (msg.length > 300) msg = msg.substring(0, 300);
+      if (r.statusCode == 404) {
+        throw 'NVIDIA ka ye image model tumhari key pe nahi mila (retire ho gaya ya access nahi). $msg';
+      }
       throw 'NVIDIA ${r.statusCode}: $msg';
     }
     final j = jsonDecode(utf8.decode(r.bodyBytes));
@@ -1378,7 +1399,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (i > 0 && mounted) _toast(context, '${_provName(c[0])} pe chala gaya');
           break;
         }
-        if (r.statusCode == 404) {
+        if (r.statusCode == 404 || r.statusCode == 410) {
           final dp0 = await SharedPreferences.getInstance();
           final dl0 = List<String>.from(dp0.getStringList('deadModels') ?? <String>[]);
           final dk0 = '${c[0]}||${c[2]}';
