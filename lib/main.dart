@@ -6831,10 +6831,23 @@ class _AccountScreenState extends State<AccountScreen> {
     try {
       final p = await SharedPreferences.getInstance();
       final snap = _syncSnapshot(p);
+      final localN = snap.length;
+      final oldEnv = await SbApi.load();
+      if (oldEnv != null) {
+        Map<String, dynamic> old;
+        try {
+          old = Map<String, dynamic>.from(jsonDecode(await _syncDec(oldEnv, ph)));
+        } catch (_) {
+          throw 'Cloud me pehle se doosri passphrase ka backup hai. Sahi passphrase daalo, ya "Cloud backup delete" karke naya banao';
+        }
+        for (final e in old.entries) {
+          if (!snap.containsKey(e.key) && _syncKeyOk(e.key)) snap[e.key] = e.value;
+        }
+      }
       final env = await _syncEnc(jsonEncode(snap), ph);
       await SbApi.save(env);
       await p.setString('syncPass', ph);
-      setState(() => note = 'Backup ho gaya (${snap.length} cheezein, encrypted).');
+      setState(() => note = 'Backup ho gaya: phone ki $localN cheezein, cloud me kul ${snap.length} (cloud ki purani cheezein bachi rahi).');
     } catch (e) {
       setState(() => note = 'Backup nahi hua: $e');
     }
