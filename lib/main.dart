@@ -562,7 +562,7 @@ class _ChatScreenState extends State<ChatScreen> {
             });
           } else {
             var c = utf8.decode(b, allowMalformed: true);
-            if (c.length > 60000) c = c.substring(0, 60000) + '\n...(kata hua)';
+            if (c.length > 150000) c = c.substring(0, 150000) + '\n...(file ka baaki hissa kata hua, bahut lambi thi)';
             extra.writeln('\n[File: $nm]\n$c\n');
           }
         } catch (_) {
@@ -705,8 +705,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final f = await FilePicker.pickFile();
       if (f == null) return;
       final bytes = await f.readAsBytes();
-      if (bytes.length > 1000000) {
-        if (mounted) _toast(context, 'File badi hai (1MB tak)');
+      if (bytes.length > 3000000) {
+        if (mounted) _toast(context, 'File badi hai (3MB tak, aur sirf text/code file)');
         return;
       }
       String txt;
